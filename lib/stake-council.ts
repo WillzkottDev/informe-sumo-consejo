@@ -70,22 +70,18 @@ export type CouncilNote = {
   monthStart: string;
 };
 
-// Existing single profiles keep their original value in members.report_scope.
+// Preserve legacy single values and high_council:organization assignments.
 export function splitProfile(value: string) {
-  const prefix = "high_council:";
-  const dual = value.startsWith(prefix);
-  const key = dual ? value.slice(prefix.length) : value;
-  if (!Object.hasOwn(organizationLabels, key) || (dual && key === "high_council")) {
+  const scopes = value.split(":") as ReportScope[];
+  const organizations = scopes.filter((s): s is OrganizationScope => s !== "high_council");
+  if (organizations.length > 2 || new Set(scopes).size !== scopes.length ||
+      scopes.some((key, i) => !Object.hasOwn(organizationLabels, key) || (i > 0 && key === "high_council"))) {
     throw new Error("Perfil de informe inválido.");
   }
-  return {
-    reportScope: (dual ? "high_council" : key) as ReportScope,
-    extraOrganization: dual ? key as OrganizationScope : null,
-  };
+  return { reportScope: scopes[0], scopes, organizations };
 }
 
 export function activeScope(value: string, requested: unknown) {
   const profile = splitProfile(value);
-  return profile.extraOrganization && requested === profile.extraOrganization
-    ? profile.extraOrganization : profile.reportScope;
+  return profile.scopes.find((s) => s === requested) ?? profile.reportScope;
 }

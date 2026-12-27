@@ -48,7 +48,7 @@ export async function GET(request: Request) {
   const startedAt = Date.now();
   try {
     const account = await requirePortalMember();
-    const { extraOrganization } = splitProfile(account.reportScope);
+    const { scopes, organizations } = splitProfile(account.reportScope);
     const member = { ...account, reportScope: activeScope(account.reportScope, new URL(request.url).searchParams.get("scope")) };
     const db = getDb();
 
@@ -163,7 +163,7 @@ export async function GET(request: Request) {
         displayName: member.displayName,
         role: member.role,
         reportScope: member.reportScope,
-        extraOrganization,
+        scopes, organizations,
         username: member.username,
       },
       wards: visibleWards,
@@ -434,11 +434,15 @@ export async function POST(request: Request) {
       const validScopes = new Set(["high_council", "primary", "relief_society", "young_women", "young_men", "jas", "single_adults", "temple_family_history", "missionary_work", "self_reliance", "seminary", "sunday_school"]);
       const requestedScope = cleanText(payload.reportScope, 30);
       const extra = cleanText(payload.extraOrganization, 30);
-      if (role !== "admin" && (!validScopes.has(requestedScope) ||
-          (extra && (requestedScope !== "high_council" || !validScopes.has(extra) || extra === "high_council")))) {
-        throw new PortalError("Selecciona una asignación válida.");
+      const second = cleanText(payload.secondOrganization, 30);
+      const assignments = role === "admin" ? ["high_council"] : [requestedScope, extra, second].filter(Boolean);
+      if (!requestedScope && role !== "admin") throw new PortalError("Selecciona un perfil.");
+      if (assignments.some((key, i) => !validScopes.has(key) || (i > 0 && key === "high_council")) ||
+          new Set(assignments).size !== assignments.length ||
+          assignments.filter((key) => key !== "high_council").length > 2) {
+        throw new PortalError("Selecciona hasta dos organizaciones distintas.");
       }
-      const reportScope = role === "admin" ? "high_council" : extra ? `high_council:${extra}` : requestedScope;
+      const reportScope = assignments.join(":");
       const active = payload.active !== false;
       if (!/^\S+@\S+\.\S+$/.test(email)) {
         throw new PortalError("Ingresa un correo válido.");

@@ -86,7 +86,8 @@ type Member = {
   displayName: string;
   role: "admin" | "leader";
   reportScope: ReportScope;
-    extraOrganization: OrganizationScope | null;
+    scopes: ReportScope[];
+    organizations: OrganizationScope[];
   active: boolean;
   connected: boolean;
 };
@@ -144,7 +145,8 @@ type PortalData = {
     displayName: string;
     role: "admin" | "leader";
     reportScope: ReportScope;
-    extraOrganization: OrganizationScope | null;
+    scopes: ReportScope[];
+    organizations: OrganizationScope[];
   };
   wards: Ward[];
   reports: Report[];
@@ -586,7 +588,7 @@ export function PortalClient() {
   }
 
   const isAdmin = data.currentMember.role === "admin";
-  const extra = data.currentMember.extraOrganization;
+  const { scopes, organizations } = data.currentMember;
   const switchProfile = (scope: ReportScope) => {
     if (scope === data.currentMember.reportScope) return;
     if (saving || reportEdited.current || pendingOrg.size) {
@@ -663,12 +665,13 @@ export function PortalClient() {
           </div>
         </div>
 
-        {extra && !isAdmin && <label style={{display:"grid", gap:5, margin:"0 6px 12px", fontSize:13}}>
+        {scopes.length > 1 && !isAdmin && <label style={{display:"grid", gap:5, margin:"0 6px 12px", fontSize:13}}>
           Informar como
           <select style={{width:"100%", minWidth:0, padding:8, borderRadius:8, background:"white", color:"#153952"}}
             value={data.currentMember.reportScope} onChange={(event) => switchProfile(event.target.value as ReportScope)}>
-            <option value="high_council">Sumo Consejo · Barrio</option>
-            <option value={extra}>{organizationLabels[extra]}</option>
+            {scopes.map((key) => <option key={key} value={key}>
+              {key === "high_council" ? "Sumo Consejo · Barrio" : organizationLabels[key]}
+            </option>)}
           </select>
         </label>}
         <TabsList className="portal-nav" variant="line">
@@ -686,7 +689,7 @@ export function PortalClient() {
           <div>
             <strong>{data.currentMember.displayName}</strong>
             <span>{isAdmin ? "Administración Estaca" : organizationLabels[data.currentMember.reportScope]}</span>
-            {extra && <span style={{whiteSpace:"normal"}}>Sumo asig. a: {organizationLabels[extra]}</span>}
+            {scopes.includes("high_council") && organizations.length > 0 && <span style={{whiteSpace:"normal"}}>Sumo asig. a: {organizations.map((key) => organizationLabels[key]).join(", ")}</span>}
           </div>
           <Button variant="ghost" size="icon" aria-label="Cerrar sesión" onClick={() => void signOut()}><LogOut /></Button>
         </div>
@@ -1806,7 +1809,7 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
   const [wardName, setWardName] = useState("");
   const [memberOpen, setMemberOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
-  const [memberForm, setMemberForm] = useState({ displayName: "", email: "", username: "", password: "", role: "leader" as "admin" | "leader", reportScope: "high_council" as ReportScope, extraOrganization: "" as string, active: true, wardIds: [] as number[] });
+  const [memberForm, setMemberForm] = useState({ displayName: "", email: "", username: "", password: "", role: "leader" as "admin" | "leader", profile: "council", organization: "", secondOrganization: "", active: true, wardIds: [] as number[] });
   const [submitting, setSubmitting] = useState(false);
 
   const openMember = (member?: Member) => {
@@ -1817,11 +1820,12 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
       username: member.username,
       password: "",
       role: member.role,
-      reportScope: member.reportScope,
-      extraOrganization: member.extraOrganization ?? "",
+      profile: member.reportScope !== "high_council" ? "organization" : member.organizations.length ? "dual" : "council",
+      organization: member.organizations[0] ?? "",
+      secondOrganization: member.organizations[1] ?? "",
       active: member.active,
       wardIds: data.assignments.filter((item) => item.memberId === member.id).map((item) => item.wardId),
-    } : { displayName: "", email: "", username: "", password: "", role: "leader", reportScope: "high_council", extraOrganization: "" as string, active: true, wardIds: [] });
+    } : { displayName: "", email: "", username: "", password: "", role: "leader", profile: "council", organization: "", secondOrganization: "", active: true, wardIds: [] });
     setMemberOpen(true);
   };
 
@@ -1849,9 +1853,17 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
   };
 
   const saveMember = async () => {
+    const { profile, organization, secondOrganization, ...account } = memberForm;
+    if (account.role !== "admin" && profile !== "council" && !organization) {
+      toast.error("Selecciona la organización para guardar el acceso.");
+      return;
+    }
     setSubmitting(true);
     try {
-      await post({ action: "save_member", memberId: editingMember?.id, ...memberForm });
+      await post({ action: "save_member", memberId: editingMember?.id, ...account,
+        reportScope: profile === "organization" ? organization : "high_council",
+        extraOrganization: profile === "dual" ? organization : "",
+        secondOrganization: profile === "council" ? "" : secondOrganization });
       toast.success(editingMember ? "Acceso actualizado" : "Acceso creado");
       setMemberOpen(false);
       await refresh();
@@ -1886,7 +1898,7 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
               <button key={member.id} className="member-row" onClick={() => openMember(member)}>
                 <div className="profile-avatar">{initials(member.displayName)}</div>
                 <div className="member-main"><strong>{member.displayName}</strong><span>{member.email}</span></div>
-                <div className="member-wards">{member.role === "admin" ? <Badge variant="default">Administrador</Badge> : <>{member.extraOrganization && <Badge variant="outline">Sumo asig. a: {organizationLabels[member.extraOrganization]}</Badge>}{member.reportScope !== "high_council" && <Badge variant="outline">{organizationLabels[member.reportScope]}</Badge>}{names.length ? names.map((name) => <Badge key={name} variant="outline">{name}</Badge>) : <Badge variant="secondary">Sin barrio asignado</Badge>}</>}</div>
+                <div className="member-wards">{member.role === "admin" ? <Badge variant="default">Administrador</Badge> : <>{member.organizations.map((key) => <Badge key={key} variant="outline">{member.reportScope === "high_council" ? "Sumo asig. a: " : ""}{organizationLabels[key]}</Badge>)}{names.length ? names.map((name) => <Badge key={name} variant="outline">{name}</Badge>) : <Badge variant="secondary">Sin barrio asignado</Badge>}</>}</div>
                 <div className="member-state"><span className={`connection-dot ${member.connected ? "connected" : ""}`} />{member.connected ? "Conectado" : "Invitado"}</div>
                 <ChevronRight />
               </button>
@@ -1896,7 +1908,7 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
       </section>
 
       <Dialog open={memberOpen} onOpenChange={setMemberOpen}>
-        <DialogContent className="member-dialog">
+        <DialogContent className="member-dialog" style={{ maxHeight: "90dvh", overflowY: "auto" }}>
           <DialogHeader><DialogTitle>{editingMember ? "Editar acceso" : "Nuevo acceso"}</DialogTitle><DialogDescription>El usuario ingresará con este correo y el informe quedará registrado con su nombre.</DialogDescription></DialogHeader>
           <div className="dialog-grid">
             <div className="dialog-field"><label htmlFor="member-name">Nombre completo</label><Input id="member-name" value={memberForm.displayName} onChange={(event) => setMemberForm((previous) => ({ ...previous, displayName: event.target.value }))} placeholder="Nombre del integrante" /></div>
@@ -1904,20 +1916,41 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
             <div className="dialog-field"><label htmlFor="member-username">Usuario</label><Input id="member-username" value={memberForm.username} onChange={(event) => setMemberForm((previous) => ({ ...previous, username: event.target.value }))} placeholder="ej.: juan.perez" /></div>
             <div className="dialog-field"><label htmlFor="member-password">{editingMember ? "Nueva contraseña (opcional)" : "Contraseña"}</label><Input id="member-password" type="password" value={memberForm.password} onChange={(event) => setMemberForm((previous) => ({ ...previous, password: event.target.value }))} placeholder={editingMember ? "Dejar en blanco para mantenerla" : "Mínimo 8 caracteres"} /></div>
             <div className="dialog-field"><label>Nivel de acceso</label><Select value={memberForm.role} onValueChange={(role) => setMemberForm((previous) => ({ ...previous, role: role as "admin" | "leader" }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="leader">Usuario informante</SelectItem><SelectItem value="admin">Administración Estaca</SelectItem></SelectContent></Select></div>
-            {memberForm.role !== "admin" && <div className="dialog-field"><label>Perfil de informe</label><Select value={memberForm.reportScope} onValueChange={(reportScope) => setMemberForm((previous) => ({ ...previous, reportScope: reportScope as ReportScope, extraOrganization: "" }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="high_council">Sumo Consejo asignado</SelectItem><SelectItem value="relief_society">Organización · Sociedad de Socorro</SelectItem><SelectItem value="primary">Organización · Primaria</SelectItem><SelectItem value="young_women">Organización · Mujeres Jóvenes</SelectItem><SelectItem value="young_men">Organización · Hombres Jóvenes</SelectItem><SelectItem value="sunday_school">Organización · Escuela Dominical</SelectItem><SelectItem value="jas">Organización · JAS</SelectItem><SelectItem value="single_adults">Organización · AS</SelectItem><SelectItem value="temple_family_history">Organización · Templo e Historia Familiar</SelectItem><SelectItem value="missionary_work">Organización · Obra Misional</SelectItem><SelectItem value="self_reliance">Organización · Autosuficiencia</SelectItem><SelectItem value="seminary">Organización · Seminario</SelectItem></SelectContent></Select></div>}
-            {memberForm.role !== "admin" && memberForm.reportScope === "high_council" &&
-              <div className="dialog-field"><label>Sumo asig. a:</label>
-                <Select value={memberForm.extraOrganization || "none"} onValueChange={(value) =>
-                  setMemberForm((previous) => ({ ...previous, extraOrganization: value === "none" ? "" : value }))}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+            {memberForm.role !== "admin" && <>
+              <div className="dialog-field">
+                <label htmlFor="report-profile">Perfil de informe</label>
+                <Select value={memberForm.profile} onValueChange={(profile) => setMemberForm((prev) => ({ ...prev, profile }))}>
+                  <SelectTrigger id="report-profile"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">Sin organización adicional</SelectItem>
+                    <SelectItem value="council">Solo Sumo Consejo</SelectItem>
+                    <SelectItem value="organization">Solo organizaciones</SelectItem>
+                    <SelectItem value="dual">Sumo Consejo + organizaciones</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {memberForm.profile !== "council" && <div className="dialog-field assignment-field">
+                <label htmlFor="report-org">{memberForm.profile === "dual" ? "Sumo asig. a:" : "Organización"}</label>
+                <Select value={memberForm.organization} onValueChange={(organization) => setMemberForm((prev) => ({ ...prev, organization, secondOrganization: prev.secondOrganization === organization ? prev.organization : prev.secondOrganization }))}>
+                  <SelectTrigger id="report-org"><SelectValue placeholder="Selecciona una organización" /></SelectTrigger>
+                  <SelectContent>
                     {Object.entries(organizationLabels).filter(([key]) => key !== "high_council").map(([key, label]) =>
                       <SelectItem key={key} value={key}>{label}</SelectItem>)}
                   </SelectContent>
                 </Select>
+                <label htmlFor="report-org-second" style={{ marginTop: 12 }}>Segunda organización (opcional)</label>
+                <Select value={memberForm.secondOrganization || "none"} disabled={!memberForm.organization}
+                  onValueChange={(value) => setMemberForm((prev) => ({ ...prev, secondOrganization: value === "none" ? "" : value }))}>
+                  <SelectTrigger id="report-org-second"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Sin segunda organización</SelectItem>
+                    {Object.entries(organizationLabels).filter(([key]) => key !== "high_council" && key !== memberForm.organization).map(([key, label]) =>
+                      <SelectItem key={key} value={key}>{label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <span className="field-help">Con varias asignaciones, el usuario elige una en «Informar como».</span>
               </div>}
-            {memberForm.role !== "admin" && <div className="dialog-field assignment-field"><label>{memberForm.reportScope === "high_council" ? "Barrios asignados para informar y consultar" : "Barrios de referencia"}</label>{memberForm.reportScope !== "high_council" && <span className="field-help">Las organizaciones pueden consultar las publicaciones de todos los barrios de la estaca.</span>}{data.wards.length ? <div className="assignment-list">{data.wards.map((ward) => <label key={ward.id}><Checkbox checked={memberForm.wardIds.includes(ward.id)} onCheckedChange={(checked) => setMemberForm((previous) => ({ ...previous, wardIds: checked ? [...previous.wardIds, ward.id] : previous.wardIds.filter((id) => id !== ward.id) }))} /> {ward.name}</label>)}</div> : <span className="field-help">Primero debes crear al menos un barrio.</span>}</div>}
+            </>}
+            {memberForm.role !== "admin" && <div className="dialog-field assignment-field"><label>{memberForm.profile !== "organization" ? "Barrios asignados para informar y consultar" : "Barrios de referencia"}</label>{memberForm.profile === "organization" && <span className="field-help">Las organizaciones pueden consultar las publicaciones de todos los barrios de la estaca.</span>}{data.wards.length ? <div className="assignment-list">{data.wards.map((ward) => <label key={ward.id}><Checkbox checked={memberForm.wardIds.includes(ward.id)} onCheckedChange={(checked) => setMemberForm((previous) => ({ ...previous, wardIds: checked ? [...previous.wardIds, ward.id] : previous.wardIds.filter((id) => id !== ward.id) }))} /> {ward.name}</label>)}</div> : <span className="field-help">Primero debes crear al menos un barrio.</span>}</div>}
             {editingMember && <label className="active-check"><Checkbox checked={memberForm.active} onCheckedChange={(checked) => setMemberForm((previous) => ({ ...previous, active: checked === true }))} /> Acceso activo</label>}
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setMemberOpen(false)}>Cancelar</Button><Button disabled={submitting} onClick={saveMember}>Guardar acceso</Button></DialogFooter>
