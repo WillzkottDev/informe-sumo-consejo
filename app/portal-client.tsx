@@ -86,6 +86,7 @@ type Member = {
   displayName: string;
   role: "admin" | "leader";
   reportScope: ReportScope;
+    organizationCouncillor: boolean;
     scopes: ReportScope[];
     organizations: OrganizationScope[];
   active: boolean;
@@ -145,6 +146,7 @@ type PortalData = {
     displayName: string;
     role: "admin" | "leader";
     reportScope: ReportScope;
+    organizationCouncillor: boolean;
     scopes: ReportScope[];
     organizations: OrganizationScope[];
   };
@@ -588,9 +590,9 @@ export function PortalClient() {
   }
 
   const isAdmin = data.currentMember.role === "admin";
-  const { scopes, organizations } = data.currentMember;
+  const { scopes, organizations, organizationCouncillor } = data.currentMember;
   const profileLabel = (key: ReportScope) => key === "high_council" ? organizationLabels[key]
-    : scopeLabel(contributionKey(key, scopes.includes("high_council")));
+    : scopeLabel(contributionKey(key, organizationCouncillor));
   const switchProfile = (scope: ReportScope) => {
     if (scope === data.currentMember.reportScope) return;
     if (saving || reportEdited.current || pendingOrg.size) {
@@ -622,7 +624,7 @@ export function PortalClient() {
 
   const viewTitles: Record<string, { eyebrow: string; title: string }> = {
     stake: { eyebrow: "Vista Estaca", title: "Resumen mensual" },
-    report: { eyebrow: "Asignación de barrio", title: data.currentMember.reportScope === "high_council" ? "Informe mensual" : profileLabel(data.currentMember.reportScope) },
+    report: { eyebrow: data.currentMember.reportScope === "high_council" ? "Asignación de barrio" : "Asignación de organización", title: data.currentMember.reportScope === "high_council" ? "Informe mensual" : profileLabel(data.currentMember.reportScope) },
     history: { eyebrow: "Seguimiento", title: "Historial de informes" },
     shared: { eyebrow: isAdmin ? "Lectura integrada" : "Información autorizada", title: "Consulta por barrio" },
     approvals: { eyebrow: "Revisión de Estaca", title: "Aprobaciones" },
@@ -691,7 +693,7 @@ export function PortalClient() {
           <div>
             <strong>{data.currentMember.displayName}</strong>
             <span>{isAdmin ? "Administración Estaca" : profileLabel(data.currentMember.reportScope)}</span>
-            {scopes.includes("high_council") && organizations.length > 0 && <span style={{whiteSpace:"normal"}}>Sumo asig. a: {organizations.map((key) => organizationLabels[key]).join(", ")}</span>}
+            {organizationCouncillor && organizations.length > 0 && <span style={{whiteSpace:"normal"}}>Sumo asig. a: {organizations.map((key) => organizationLabels[key]).join(", ")}</span>}
           </div>
           <Button variant="ghost" size="icon" aria-label="Cerrar sesión" onClick={() => void signOut()}><LogOut /></Button>
         </div>
@@ -1275,7 +1277,7 @@ function OrganizationReportView({
   post: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }) {
   const assignedOrg = data.currentMember.reportScope as OrganizationScope;
-  const asCouncil = data.currentMember.scopes.includes("high_council");
+  const asCouncil = data.currentMember.organizationCouncillor;
   const organization = contributionKey(assignedOrg, asCouncil);
   const counterpart = contributionKey(assignedOrg, !asCouncil);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
@@ -1466,7 +1468,7 @@ function OrganizationReportView({
         <div>
           <span className="section-kicker">Informe mensual · {weekLabel(monthStart)}</span>
           <h2>{scopeLabel(organization)}</h2>
-          <p>{asCouncil ? "Tu informe como sumo se guarda por separado del aporte de la organización." : "Registra una observación por cada barrio."} El guardado es automático.</p>
+          <p>{asCouncil ? "Registra solo observaciones de esta organización en cada barrio. Tu aporte es independiente del informe mensual de barrio." : "Registra una observación por cada barrio."} El guardado es automático.</p>
         </div>
         <Badge variant="outline"><Users /> {data.wards.length} barrios</Badge>
       </section>
@@ -1835,11 +1837,11 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
       username: member.username,
       password: "",
       role: member.role,
-      profile: member.reportScope !== "high_council" ? "organization" : member.organizations.length ? "dual" : "council",
+      profile: member.organizationCouncillor ? "dual" : member.reportScope === "high_council" ? "council" : "organization",
       organization: member.organizations[0] ?? "",
       secondOrganization: member.organizations[1] ?? "",
       active: member.active,
-      wardIds: data.assignments.filter((item) => item.memberId === member.id).map((item) => item.wardId),
+      wardIds: member.organizationCouncillor ? [] : data.assignments.filter((item) => item.memberId === member.id).map((item) => item.wardId),
     } : { displayName: "", email: "", username: "", password: "", role: "leader", profile: "council", organization: "", secondOrganization: "", active: true, wardIds: [] });
     setMemberOpen(true);
   };
@@ -1913,7 +1915,7 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
               <button key={member.id} className="member-row" onClick={() => openMember(member)}>
                 <div className="profile-avatar">{initials(member.displayName)}</div>
                 <div className="member-main"><strong>{member.displayName}</strong><span>{member.email}</span></div>
-                <div className="member-wards">{member.role === "admin" ? <Badge variant="default">Administrador</Badge> : <>{member.organizations.map((key) => <Badge key={key} variant="outline">{member.reportScope === "high_council" ? "Sumo asig. a: " : ""}{organizationLabels[key]}</Badge>)}{names.length ? names.map((name) => <Badge key={name} variant="outline">{name}</Badge>) : <Badge variant="secondary">Sin barrio asignado</Badge>}</>}</div>
+                <div className="member-wards">{member.role === "admin" ? <Badge variant="default">Administrador</Badge> : <>{member.organizations.map((key) => <Badge key={key} variant="outline">{member.organizationCouncillor ? "Sumo asig. a: " : ""}{organizationLabels[key]}</Badge>)}{member.organizationCouncillor ? null : names.length ? names.map((name) => <Badge key={name} variant="outline">{name}</Badge>) : <Badge variant="secondary">Sin barrio asignado</Badge>}</>}</div>
                 <div className="member-state"><span className={`connection-dot ${member.connected ? "connected" : ""}`} />{member.connected ? "Conectado" : "Invitado"}</div>
                 <ChevronRight />
               </button>
@@ -1937,9 +1939,9 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
                 <Select value={memberForm.profile} onValueChange={(profile) => setMemberForm((prev) => ({ ...prev, profile }))}>
                   <SelectTrigger id="report-profile"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="council">Solo Sumo Consejo</SelectItem>
+                    <SelectItem value="council">Sumo asignado a barrios</SelectItem>
                     <SelectItem value="organization">Solo organizaciones</SelectItem>
-                    <SelectItem value="dual">Sumo Consejo + organizaciones</SelectItem>
+                    <SelectItem value="dual">Sumo asignado a organizaciones</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1962,10 +1964,10 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
                       <SelectItem key={key} value={key}>{label}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                <span className="field-help">Con varias asignaciones, el usuario elige una en «Informar como».</span>
+                <span className="field-help">{memberForm.profile === "dual" ? "Solo podrá hacer aportes de las organizaciones elegidas. No podrá llenar informes mensuales de barrio." : "Con varias asignaciones, el usuario elige una en «Informar como»."}</span>
               </div>}
             </>}
-            {memberForm.role !== "admin" && <div className="dialog-field assignment-field"><label>{memberForm.profile !== "organization" ? "Barrios asignados para informar y consultar" : "Barrios de referencia"}</label>{memberForm.profile === "organization" && <span className="field-help">Las organizaciones pueden consultar las publicaciones de todos los barrios de la estaca.</span>}{data.wards.length ? <div className="assignment-list">{data.wards.map((ward) => <label key={ward.id}><Checkbox checked={memberForm.wardIds.includes(ward.id)} onCheckedChange={(checked) => setMemberForm((previous) => ({ ...previous, wardIds: checked ? [...previous.wardIds, ward.id] : previous.wardIds.filter((id) => id !== ward.id) }))} /> {ward.name}</label>)}</div> : <span className="field-help">Primero debes crear al menos un barrio.</span>}</div>}
+            {memberForm.role !== "admin" && memberForm.profile !== "dual" && <div className="dialog-field assignment-field"><label>{memberForm.profile !== "organization" ? "Barrios asignados para informar y consultar" : "Barrios de referencia"}</label>{memberForm.profile === "organization" && <span className="field-help">Las organizaciones pueden consultar las publicaciones de todos los barrios de la estaca.</span>}{data.wards.length ? <div className="assignment-list">{data.wards.map((ward) => <label key={ward.id}><Checkbox checked={memberForm.wardIds.includes(ward.id)} onCheckedChange={(checked) => setMemberForm((previous) => ({ ...previous, wardIds: checked ? [...previous.wardIds, ward.id] : previous.wardIds.filter((id) => id !== ward.id) }))} /> {ward.name}</label>)}</div> : <span className="field-help">Primero debes crear al menos un barrio.</span>}</div>}
             {editingMember && <label className="active-check"><Checkbox checked={memberForm.active} onCheckedChange={(checked) => setMemberForm((previous) => ({ ...previous, active: checked === true }))} /> Acceso activo</label>}
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setMemberOpen(false)}>Cancelar</Button><Button disabled={submitting} onClick={saveMember}>Guardar acceso</Button></DialogFooter>

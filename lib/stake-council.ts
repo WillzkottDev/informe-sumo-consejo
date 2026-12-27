@@ -86,7 +86,10 @@ export function splitProfile(value: string) {
       scopes.some((key, i) => !Object.hasOwn(organizationLabels, key) || (i > 0 && key === "high_council"))) {
     throw new Error("Perfil de informe inválido.");
   }
-  return { reportScope: scopes[0], scopes, organizations };
+  // With organizations, high_council identifies the author, not a ward assignment.
+  const organizationCouncillor = scopes[0] === "high_council" && organizations.length > 0;
+  const permitted = organizationCouncillor ? organizations : scopes;
+  return { reportScope: permitted[0], scopes: permitted, organizations, organizationCouncillor };
 }
 
 export function activeScope(value: string, requested: unknown) {

@@ -48,13 +48,13 @@ export async function GET(request: Request) {
   const startedAt = Date.now();
   try {
     const account = await requirePortalMember();
-    const { scopes, organizations } = splitProfile(account.reportScope);
+    const { scopes, organizations, organizationCouncillor } = splitProfile(account.reportScope);
     const member = { ...account, reportScope: activeScope(account.reportScope, new URL(request.url).searchParams.get("scope")) };
     const db = getDb();
 
     const isAdmin = member.role === "admin";
     const contribution = member.reportScope === "high_council" ? member.reportScope
-      : contributionKey(member.reportScope, scopes.includes("high_council"));
+      : contributionKey(member.reportScope, organizationCouncillor);
     const isCouncillor = !isAdmin && member.reportScope === "high_council";
     const assignmentsForMember = db.select({ wardId: memberWards.wardId }).from(memberWards)
       .where(eq(memberWards.memberId, member.id));
@@ -62,7 +62,7 @@ export async function GET(request: Request) {
     const visibleWards = await db.select().from(wards).where(wardScope).orderBy(asc(wards.name));
     const assignedWardIds = isAdmin || isCouncillor
       ? visibleWards.map((ward) => ward.id)
-      : (await assignmentsForMember).map((row) => row.wardId);
+      : organizationCouncillor ? [] : (await assignmentsForMember).map((row) => row.wardId);
 
     const reportRows = isAdmin || isCouncillor
       ? await db
@@ -165,7 +165,7 @@ export async function GET(request: Request) {
         displayName: member.displayName,
         role: member.role,
         reportScope: member.reportScope,
-        scopes, organizations,
+        scopes, organizations, organizationCouncillor,
         username: member.username,
       },
       wards: visibleWards,
@@ -241,7 +241,7 @@ export async function POST(request: Request) {
     }
 
     if (action === "save_report") {
-      if (member.role === "admin" || splitProfile(member.reportScope).reportScope !== "high_council") {
+      if (member.role === "admin" || member.reportScope !== "high_council") {
         throw new PortalError("Solo los integrantes del Sumo Consejo asignados pueden enviar este informe.", 403);
       }
       const wardId = numericId(payload.wardId, "El barrio");
@@ -310,7 +310,7 @@ export async function POST(request: Request) {
       if (assigned !== requestedOrganization) throw new PortalError("La organización no corresponde a tu perfil.", 403);
       if (!validOrganizations.has(assigned)) throw new PortalError("La organización no es válida.");
       // Derive authorship on the server, never from a user-supplied prefix.
-      const asCouncil = member.role !== "admin" && splitProfile(member.reportScope).scopes.includes("high_council");
+      const asCouncil = member.role !== "admin" && splitProfile(member.reportScope).organizationCouncillor;
       const organization = contributionKey(assigned as OrganizationScope, asCouncil);
       const [ward] = await db.select({ id: wards.id }).from(wards).where(and(eq(wards.id, wardId), eq(wards.active, true)));
       if (!ward) throw new PortalError("El barrio ya no está disponible.", 404);
@@ -496,7 +496,7 @@ export async function POST(request: Request) {
         savedMember = created;
       }
 
-      const wardIds = Array.isArray(payload.wardIds)
+      const wardIds = !splitProfile(reportScope).organizationCouncillor && Array.isArray(payload.wardIds)
         ? [...new Set(payload.wardIds.map((value) => Number(value)).filter(Number.isInteger))]
         : [];
       await db.delete(memberWards).where(eq(memberWards.memberId, savedMember.id));
