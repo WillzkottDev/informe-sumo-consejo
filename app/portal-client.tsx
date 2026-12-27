@@ -86,6 +86,7 @@ type Member = {
   displayName: string;
   role: "admin" | "leader";
   reportScope: ReportScope;
+    extraOrganization: OrganizationScope | null;
   active: boolean;
   connected: boolean;
 };
@@ -143,6 +144,7 @@ type PortalData = {
     displayName: string;
     role: "admin" | "leader";
     reportScope: ReportScope;
+    extraOrganization: OrganizationScope | null;
   };
   wards: Ward[];
   reports: Report[];
@@ -278,6 +280,8 @@ export function PortalClient() {
   const [form, setForm] = useState<ReportForm>({ ...EMPTY_FORM, weekStart });
   const [saving, setSaving] = useState(false);
   const [autoSaveState, setAutoSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const requestedScope = useRef<ReportScope>("high_council");
+  const [pendingOrg] = useState(() => new Set<string>());
   const reportEdited = useRef(false);
   const editRevision = useRef(0);
   const formScope = useRef("");
@@ -308,7 +312,7 @@ export function PortalClient() {
       for (let attempt = 0; attempt < 3; attempt++) {
         const deadline = AbortSignal.timeout(20000);
         try {
-          const response = await fetch("/api/portal", {
+          const response = await fetch(`/api/portal?scope=${requestedScope.current}`, {
             cache: "no-store",
             signal: AbortSignal.any([controller.signal, deadline]),
           });
@@ -337,6 +341,7 @@ export function PortalClient() {
       if (!payload) throw new Error("El servidor no devolvió los datos del portal.");
       if (readRevision.current !== revision) return;
       setLoadError("");
+      requestedScope.current = payload.currentMember.reportScope;
       setData(payload);
       setLastSync(Date.now());
       setSelectedWardId((current) =>
@@ -395,7 +400,7 @@ export function PortalClient() {
 
   useEffect(() => {
     if (!data) return;
-    const scope = `${data.currentMember.id}:${selectedWardId}:${weekStart}`;
+    const scope = `${data.currentMember.id}:${data.currentMember.reportScope}:${selectedWardId}:${weekStart}`;
     if (formScope.current === scope && reportEdited.current) return;
     formScope.current = scope;
     editRevision.current++;
@@ -444,7 +449,7 @@ export function PortalClient() {
       missionaryObservation: existing.missionaryObservation, otherObservation: existing.otherObservation,
       scheduleState: existing.scheduleState, scheduleNote: existing.scheduleNote,
     } : { ...EMPTY_FORM, wardId: selectedWardId, weekStart };
-    if (JSON.stringify(comparable) === JSON.stringify(stored)) return;
+    if (JSON.stringify(comparable) === JSON.stringify(stored)) { reportEdited.current = false; setAutoSaveState("idle"); return; }
     const revision = editRevision.current;
     setAutoSaveState("saving");
     const timer = window.setTimeout(async () => {
@@ -581,6 +586,20 @@ export function PortalClient() {
   }
 
   const isAdmin = data.currentMember.role === "admin";
+  const extra = data.currentMember.extraOrganization;
+  const switchProfile = (scope: ReportScope) => {
+    if (scope === data.currentMember.reportScope) return;
+    if (saving || reportEdited.current || pendingOrg.size) {
+      toast.error("Hay cambios sin guardar. Espera el guardado o revisa la conexión.");
+      return;
+    }
+    requestedScope.current = scope;
+    setLoading(true);
+    setData(null);
+    setAutoSaveState("idle");
+    navigate("report");
+    void refresh();
+  };
   const navItems = [
     ...(isAdmin
       ? [{ value: "stake", label: "Resumen Estaca", icon: LayoutDashboard }]
@@ -644,6 +663,14 @@ export function PortalClient() {
           </div>
         </div>
 
+        {extra && !isAdmin && <label style={{display:"grid", gap:5, margin:"0 6px 12px", fontSize:13}}>
+          Informar como
+          <select style={{width:"100%", minWidth:0, padding:8, borderRadius:8, background:"white", color:"#153952"}}
+            value={data.currentMember.reportScope} onChange={(event) => switchProfile(event.target.value as ReportScope)}>
+            <option value="high_council">Sumo Consejo · Barrio</option>
+            <option value={extra}>{organizationLabels[extra]}</option>
+          </select>
+        </label>}
         <TabsList className="portal-nav" variant="line">
           {navItems.map((item) => (
             <TabsTrigger key={item.value} value={item.value}>
@@ -659,6 +686,7 @@ export function PortalClient() {
           <div>
             <strong>{data.currentMember.displayName}</strong>
             <span>{isAdmin ? "Administración Estaca" : organizationLabels[data.currentMember.reportScope]}</span>
+            {extra && <span style={{whiteSpace:"normal"}}>Sumo asig. a: {organizationLabels[extra]}</span>}
           </div>
           <Button variant="ghost" size="icon" aria-label="Cerrar sesión" onClick={() => void signOut()}><LogOut /></Button>
         </div>
@@ -740,7 +768,7 @@ export function PortalClient() {
               onSave={saveReport}
               autoSaveState={autoSaveState}
               onGoAdmin={() => setActiveView("admin")}
-            /> : <OrganizationReportView data={data} monthStart={weekStart} refresh={refresh} post={post} />}
+            /> : <OrganizationReportView pendingKeys={pendingOrg} data={data} monthStart={weekStart} refresh={refresh} post={post} />}
           </TabsContent>}
           <TabsContent value="history">
             <HistoryView data={data} onOpenReport={openReport} post={post} refresh={refresh} />
@@ -748,7 +776,7 @@ export function PortalClient() {
           <TabsContent value="help"><HelpView isAdmin={isAdmin} scope={data.currentMember.reportScope}
             assignedWards={data.wards.filter((ward) => data.currentAssignmentWardIds.includes(ward.id)).map((ward) => ward.name)}
             navigate={navigate} /></TabsContent>
-          <TabsContent value="presidency"><PresidencyView isAdmin={isAdmin} month={weekStart} /></TabsContent>
+          <TabsContent value="presidency"><PresidencyView scope={data.currentMember.reportScope} isAdmin={isAdmin} month={weekStart} /></TabsContent>
           {isAdmin && <TabsContent value="council-notes"><CouncilNotesView /></TabsContent>}
           <TabsContent value="shared"><SharedInformationView key={openedWard ?? "all"} data={data} monthStart={weekStart} initialWard={openedWard} /></TabsContent>
           {isAdmin && <TabsContent value="approvals"><ApprovalPanel data={data} monthStart={weekStart} post={post} refresh={refresh} /></TabsContent>}
@@ -1229,11 +1257,13 @@ function ReportSection({
 }
 
 function OrganizationReportView({
+  pendingKeys,
   data,
   monthStart,
   refresh,
   post,
 }: {
+  pendingKeys: Set<string>;
   data: PortalData;
   monthStart: string;
   refresh: () => Promise<void>;
@@ -1277,6 +1307,7 @@ function OrganizationReportView({
     const key = `${scopeKey}:${wardId}`;
     latestDrafts.current[key] = observation;
     locallyEdited.current.add(key);
+    pendingKeys.add(key);
     const revision = (versions.current[key] ?? 0) + 1;
     versions.current[key] = revision;
     setDrafts((current) => ({ ...current, [wardId]: observation }));
@@ -1298,6 +1329,7 @@ function OrganizationReportView({
           });
           if (versions.current[key] === revision) {
             locallyEdited.current.delete(key);
+            pendingKeys.delete(key);
             setSaveStates((current) => ({ ...current, [key]: "saved" }));
           }
           await refresh();
@@ -1774,7 +1806,7 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
   const [wardName, setWardName] = useState("");
   const [memberOpen, setMemberOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
-  const [memberForm, setMemberForm] = useState({ displayName: "", email: "", username: "", password: "", role: "leader" as "admin" | "leader", reportScope: "high_council" as ReportScope, active: true, wardIds: [] as number[] });
+  const [memberForm, setMemberForm] = useState({ displayName: "", email: "", username: "", password: "", role: "leader" as "admin" | "leader", reportScope: "high_council" as ReportScope, extraOrganization: "" as string, active: true, wardIds: [] as number[] });
   const [submitting, setSubmitting] = useState(false);
 
   const openMember = (member?: Member) => {
@@ -1786,9 +1818,10 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
       password: "",
       role: member.role,
       reportScope: member.reportScope,
+      extraOrganization: member.extraOrganization ?? "",
       active: member.active,
       wardIds: data.assignments.filter((item) => item.memberId === member.id).map((item) => item.wardId),
-    } : { displayName: "", email: "", username: "", password: "", role: "leader", reportScope: "high_council", active: true, wardIds: [] });
+    } : { displayName: "", email: "", username: "", password: "", role: "leader", reportScope: "high_council", extraOrganization: "" as string, active: true, wardIds: [] });
     setMemberOpen(true);
   };
 
@@ -1853,7 +1886,7 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
               <button key={member.id} className="member-row" onClick={() => openMember(member)}>
                 <div className="profile-avatar">{initials(member.displayName)}</div>
                 <div className="member-main"><strong>{member.displayName}</strong><span>{member.email}</span></div>
-                <div className="member-wards">{member.role === "admin" ? <Badge variant="default">Administrador</Badge> : <>{member.reportScope !== "high_council" && <Badge variant="outline">{organizationLabels[member.reportScope]}</Badge>}{names.length ? names.map((name) => <Badge key={name} variant="outline">{name}</Badge>) : <Badge variant="secondary">Sin barrio asignado</Badge>}</>}</div>
+                <div className="member-wards">{member.role === "admin" ? <Badge variant="default">Administrador</Badge> : <>{member.extraOrganization && <Badge variant="outline">Sumo asig. a: {organizationLabels[member.extraOrganization]}</Badge>}{member.reportScope !== "high_council" && <Badge variant="outline">{organizationLabels[member.reportScope]}</Badge>}{names.length ? names.map((name) => <Badge key={name} variant="outline">{name}</Badge>) : <Badge variant="secondary">Sin barrio asignado</Badge>}</>}</div>
                 <div className="member-state"><span className={`connection-dot ${member.connected ? "connected" : ""}`} />{member.connected ? "Conectado" : "Invitado"}</div>
                 <ChevronRight />
               </button>
@@ -1871,7 +1904,19 @@ function AdminView({ data, refresh, post }: { data: PortalData; refresh: () => P
             <div className="dialog-field"><label htmlFor="member-username">Usuario</label><Input id="member-username" value={memberForm.username} onChange={(event) => setMemberForm((previous) => ({ ...previous, username: event.target.value }))} placeholder="ej.: juan.perez" /></div>
             <div className="dialog-field"><label htmlFor="member-password">{editingMember ? "Nueva contraseña (opcional)" : "Contraseña"}</label><Input id="member-password" type="password" value={memberForm.password} onChange={(event) => setMemberForm((previous) => ({ ...previous, password: event.target.value }))} placeholder={editingMember ? "Dejar en blanco para mantenerla" : "Mínimo 8 caracteres"} /></div>
             <div className="dialog-field"><label>Nivel de acceso</label><Select value={memberForm.role} onValueChange={(role) => setMemberForm((previous) => ({ ...previous, role: role as "admin" | "leader" }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="leader">Usuario informante</SelectItem><SelectItem value="admin">Administración Estaca</SelectItem></SelectContent></Select></div>
-            {memberForm.role !== "admin" && <div className="dialog-field"><label>Perfil de informe</label><Select value={memberForm.reportScope} onValueChange={(reportScope) => setMemberForm((previous) => ({ ...previous, reportScope: reportScope as ReportScope }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="high_council">Sumo Consejo asignado</SelectItem><SelectItem value="relief_society">Organización · Sociedad de Socorro</SelectItem><SelectItem value="primary">Organización · Primaria</SelectItem><SelectItem value="young_women">Organización · Mujeres Jóvenes</SelectItem><SelectItem value="young_men">Organización · Hombres Jóvenes</SelectItem><SelectItem value="sunday_school">Organización · Escuela Dominical</SelectItem><SelectItem value="jas">Organización · JAS</SelectItem><SelectItem value="single_adults">Organización · AS</SelectItem><SelectItem value="temple_family_history">Organización · Templo e Historia Familiar</SelectItem><SelectItem value="missionary_work">Organización · Obra Misional</SelectItem><SelectItem value="self_reliance">Organización · Autosuficiencia</SelectItem><SelectItem value="seminary">Organización · Seminario</SelectItem></SelectContent></Select></div>}
+            {memberForm.role !== "admin" && <div className="dialog-field"><label>Perfil de informe</label><Select value={memberForm.reportScope} onValueChange={(reportScope) => setMemberForm((previous) => ({ ...previous, reportScope: reportScope as ReportScope, extraOrganization: "" }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="high_council">Sumo Consejo asignado</SelectItem><SelectItem value="relief_society">Organización · Sociedad de Socorro</SelectItem><SelectItem value="primary">Organización · Primaria</SelectItem><SelectItem value="young_women">Organización · Mujeres Jóvenes</SelectItem><SelectItem value="young_men">Organización · Hombres Jóvenes</SelectItem><SelectItem value="sunday_school">Organización · Escuela Dominical</SelectItem><SelectItem value="jas">Organización · JAS</SelectItem><SelectItem value="single_adults">Organización · AS</SelectItem><SelectItem value="temple_family_history">Organización · Templo e Historia Familiar</SelectItem><SelectItem value="missionary_work">Organización · Obra Misional</SelectItem><SelectItem value="self_reliance">Organización · Autosuficiencia</SelectItem><SelectItem value="seminary">Organización · Seminario</SelectItem></SelectContent></Select></div>}
+            {memberForm.role !== "admin" && memberForm.reportScope === "high_council" &&
+              <div className="dialog-field"><label>Sumo asig. a:</label>
+                <Select value={memberForm.extraOrganization || "none"} onValueChange={(value) =>
+                  setMemberForm((previous) => ({ ...previous, extraOrganization: value === "none" ? "" : value }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Sin organización adicional</SelectItem>
+                    {Object.entries(organizationLabels).filter(([key]) => key !== "high_council").map(([key, label]) =>
+                      <SelectItem key={key} value={key}>{label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>}
             {memberForm.role !== "admin" && <div className="dialog-field assignment-field"><label>{memberForm.reportScope === "high_council" ? "Barrios asignados para informar y consultar" : "Barrios de referencia"}</label>{memberForm.reportScope !== "high_council" && <span className="field-help">Las organizaciones pueden consultar las publicaciones de todos los barrios de la estaca.</span>}{data.wards.length ? <div className="assignment-list">{data.wards.map((ward) => <label key={ward.id}><Checkbox checked={memberForm.wardIds.includes(ward.id)} onCheckedChange={(checked) => setMemberForm((previous) => ({ ...previous, wardIds: checked ? [...previous.wardIds, ward.id] : previous.wardIds.filter((id) => id !== ward.id) }))} /> {ward.name}</label>)}</div> : <span className="field-help">Primero debes crear al menos un barrio.</span>}</div>}
             {editingMember && <label className="active-check"><Checkbox checked={memberForm.active} onCheckedChange={(checked) => setMemberForm((previous) => ({ ...previous, active: checked === true }))} /> Acceso activo</label>}
           </div>

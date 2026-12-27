@@ -30,8 +30,8 @@ function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "Comprueba la conexión e inténtalo nuevamente.";
 }
 
-function usePrivateList<T>(view: "messages" | "notes", month: string, enabled: boolean, activeView: string) {
-  const url = `${endpoint}?view=${view}&month=${encodeURIComponent(month)}`;
+function usePrivateList<T>(view: "messages" | "notes", month: string, enabled: boolean, activeView: string, scope = "") {
+  const url = `${endpoint}?view=${view}&month=${encodeURIComponent(month)}&scope=${encodeURIComponent(scope)}`;
   const [state, setState] = useState<{ url: string; rows: T[]; error: string }>({ url: "", rows: [], error: "" });
   const version = useRef(0);
   const pending = useRef<AbortController | null>(null);
@@ -150,7 +150,7 @@ export function HighlightButton({ source, text, disabled = false }: { source: No
   </Dialog>;
 }
 
-function MessageComposer({ month, onSent }: { month: string; onSent: () => Promise<void> }) {
+function MessageComposer({ month, onSent, scope }: { scope: string; month: string; onSent: () => Promise<void> }) {
   const [topic, setTopic] = useState<MessageTopic>("comment");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -167,7 +167,7 @@ function MessageComposer({ month, onSent }: { month: string; onSent: () => Promi
       if (!retry.current || retry.current.body !== body.trim() || retry.current.topic !== topic) {
         retry.current = { key: crypto.randomUUID(), body: body.trim(), topic };
       }
-      await write({ action: "send", requestKey: retry.current.key, monthStart: month, topic, body: body.trim() });
+      await write({ action: "send", scope, requestKey: retry.current.key, monthStart: month, topic, body: body.trim() });
       retry.current = null;
       setBody(""); setTopic("comment");
       toast.success("Mensaje enviado a la presidencia.");
@@ -193,10 +193,10 @@ function MessageComposer({ month, onSent }: { month: string; onSent: () => Promi
   </form>;
 }
 
-export function PresidencyView({ isAdmin, month }: { isAdmin: boolean; month: string }) {
-  const list = usePrivateList<PresidencyMessage>("messages", month, true, "presidency");
+export function PresidencyView({ isAdmin, month, scope = "high_council" }: { scope?: string; isAdmin: boolean; month: string }) {
+  const list = usePrivateList<PresidencyMessage>("messages", month, true, "presidency", scope);
   return <div className="view-stack">
-    {!isAdmin && <MessageComposer key={month} month={month} onSent={list.refresh} />}
+    {!isAdmin && <MessageComposer scope={scope} key={month + scope} month={month} onSent={list.refresh} />}
     <section className="panel private-panel">
       <div className="panel-heading"><div><h2>{isAdmin ? "Bandeja de la presidencia" : "Mis mensajes enviados"}</h2>
         {isAdmin && <p>Mensajes del Sumo Consejo y de las organizaciones para el mes seleccionado.</p>}</div><Inbox aria-hidden="true" /></div>

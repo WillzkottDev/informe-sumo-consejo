@@ -1,3 +1,4 @@
+import { activeScope } from "@/lib/stake-council";
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { councilNotes, organizationReports, presidencyMessages, reports, wards } from "@/db/schema";
@@ -60,7 +61,7 @@ export async function GET(request: Request) {
       topic: messages.topic, body: messages.body, createdAt: messages.createdAt,
     }).from(messages).where(and(
       eq(messages.monthStart, month),
-      member.role === "admin" ? undefined : eq(messages.authorId, member.id),
+      member.role === "admin" ? undefined : and(eq(messages.authorId, member.id), eq(messages.scope, activeScope(member.reportScope, query.get("scope")))),
     )).orderBy(desc(messages.id));
     return reply({ rows });
   } catch (error) { return failure(error); }
@@ -111,7 +112,7 @@ export async function POST(request: Request) {
         throw new PortalError("Vuelve a intentar el envío.");
       }
       const [inserted] = await db.insert(presidencyMessages).values({
-        authorId: member.id, requestKey, authorName: member.displayName, scope: member.reportScope,
+        authorId: member.id, requestKey, authorName: member.displayName, scope: activeScope(member.reportScope, payload.scope),
         monthStart, topic, body, createdAt: new Date().toISOString(),
       }).onConflictDoNothing({ target: [presidencyMessages.authorId, presidencyMessages.requestKey] })
         .returning({ id: presidencyMessages.id });

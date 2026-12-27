@@ -1,3 +1,4 @@
+import { activeScope, splitProfile } from "@/lib/stake-council";
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { councilCommentPublications as publications, members, memberWards, organizationReports, reports, wards } from "@/db/schema";
@@ -43,10 +44,12 @@ function validateMonth(value: unknown) {
   return month;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const startedAt = Date.now();
   try {
-    const member = await requirePortalMember();
+    const account = await requirePortalMember();
+    const { extraOrganization } = splitProfile(account.reportScope);
+    const member = { ...account, reportScope: activeScope(account.reportScope, new URL(request.url).searchParams.get("scope")) };
     const db = getDb();
 
     const isAdmin = member.role === "admin";
@@ -160,6 +163,7 @@ export async function GET() {
         displayName: member.displayName,
         role: member.role,
         reportScope: member.reportScope,
+        extraOrganization,
         username: member.username,
       },
       wards: visibleWards,
@@ -167,7 +171,7 @@ export async function GET() {
       publishedCouncilComments,
       occupiedSlots,
       organizationReports: organizationRows,
-      members: memberRows.map((row) => ({ ...row, connected: Boolean(row.connected) })),
+      members: memberRows.map((row) => ({ ...row, ...splitProfile(row.reportScope), connected: Boolean(row.connected) })),
       assignments: assignmentRows,
       currentAssignmentWardIds: assignedWardIds,
     };
@@ -235,7 +239,7 @@ export async function POST(request: Request) {
     }
 
     if (action === "save_report") {
-      if (member.role === "admin" || member.reportScope !== "high_council") {
+      if (member.role === "admin" || splitProfile(member.reportScope).reportScope !== "high_council") {
         throw new PortalError("Solo los integrantes del Sumo Consejo asignados pueden enviar este informe.", 403);
       }
       const wardId = numericId(payload.wardId, "El barrio");
@@ -300,7 +304,8 @@ export async function POST(request: Request) {
       const monthStart = validateMonth(payload.monthStart);
       const validOrganizations = new Set(["primary", "relief_society", "young_women", "young_men", "jas", "single_adults", "temple_family_history", "missionary_work", "self_reliance", "seminary", "sunday_school"]);
       const requestedOrganization = cleanText(payload.organization, 30);
-      const organization = member.role === "admin" ? requestedOrganization : member.reportScope;
+      const organization = member.role === "admin" ? requestedOrganization : activeScope(member.reportScope, requestedOrganization);
+      if (organization !== requestedOrganization) throw new PortalError("La organización no corresponde a tu perfil.", 403);
       if (!validOrganizations.has(organization)) throw new PortalError("La organización no es válida.");
       const [ward] = await db.select({ id: wards.id }).from(wards).where(and(eq(wards.id, wardId), eq(wards.active, true)));
       if (!ward) throw new PortalError("El barrio ya no está disponible.", 404);
@@ -428,7 +433,12 @@ export async function POST(request: Request) {
       const role = payload.role === "admin" ? "admin" : "leader";
       const validScopes = new Set(["high_council", "primary", "relief_society", "young_women", "young_men", "jas", "single_adults", "temple_family_history", "missionary_work", "self_reliance", "seminary", "sunday_school"]);
       const requestedScope = cleanText(payload.reportScope, 30);
-      const reportScope = role === "admin" ? "high_council" : validScopes.has(requestedScope) ? requestedScope : "high_council";
+      const extra = cleanText(payload.extraOrganization, 30);
+      if (role !== "admin" && (!validScopes.has(requestedScope) ||
+          (extra && (requestedScope !== "high_council" || !validScopes.has(extra) || extra === "high_council")))) {
+        throw new PortalError("Selecciona una asignación válida.");
+      }
+      const reportScope = role === "admin" ? "high_council" : extra ? `high_council:${extra}` : requestedScope;
       const active = payload.active !== false;
       if (!/^\S+@\S+\.\S+$/.test(email)) {
         throw new PortalError("Ingresa un correo válido.");
