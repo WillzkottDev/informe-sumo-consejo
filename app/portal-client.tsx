@@ -74,7 +74,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Toaster } from "@/components/ui/sonner";
 
-import { councilFields, councilFieldKeys, organizationLabels, TEXT_LIMIT, type CouncilField, type OrganizationScope, type ReportScope } from "@/lib/stake-council";
+import { contributionKey, scopeLabel, type ContributionKey, councilFields, councilFieldKeys, organizationLabels, TEXT_LIMIT, type CouncilField, type OrganizationScope, type ReportScope } from "@/lib/stake-council";
 import { CouncilNotesProvider, CouncilNotesView, HighlightButton, PresidencyView } from "@/app/presidency";
 import { HelpView } from "@/app/portal-help";
 
@@ -96,7 +96,7 @@ type OrganizationReport = {
   wardId: number;
   wardName: string;
   monthStart: string;
-  organization: OrganizationScope;
+  organization: ContributionKey;
   observation: string;
   approvalStatus: "pending" | "approved";
   approvedAt: string | null;
@@ -589,6 +589,8 @@ export function PortalClient() {
 
   const isAdmin = data.currentMember.role === "admin";
   const { scopes, organizations } = data.currentMember;
+  const profileLabel = (key: ReportScope) => key === "high_council" ? organizationLabels[key]
+    : scopeLabel(contributionKey(key, scopes.includes("high_council")));
   const switchProfile = (scope: ReportScope) => {
     if (scope === data.currentMember.reportScope) return;
     if (saving || reportEdited.current || pendingOrg.size) {
@@ -620,7 +622,7 @@ export function PortalClient() {
 
   const viewTitles: Record<string, { eyebrow: string; title: string }> = {
     stake: { eyebrow: "Vista Estaca", title: "Resumen mensual" },
-    report: { eyebrow: "Asignación de barrio", title: data.currentMember.reportScope === "high_council" ? "Informe mensual" : organizationLabels[data.currentMember.reportScope] },
+    report: { eyebrow: "Asignación de barrio", title: data.currentMember.reportScope === "high_council" ? "Informe mensual" : profileLabel(data.currentMember.reportScope) },
     history: { eyebrow: "Seguimiento", title: "Historial de informes" },
     shared: { eyebrow: isAdmin ? "Lectura integrada" : "Información autorizada", title: "Consulta por barrio" },
     approvals: { eyebrow: "Revisión de Estaca", title: "Aprobaciones" },
@@ -670,7 +672,7 @@ export function PortalClient() {
           <select style={{width:"100%", minWidth:0, padding:8, borderRadius:8, background:"white", color:"#153952"}}
             value={data.currentMember.reportScope} onChange={(event) => switchProfile(event.target.value as ReportScope)}>
             {scopes.map((key) => <option key={key} value={key}>
-              {key === "high_council" ? "Sumo Consejo · Barrio" : organizationLabels[key]}
+              {key === "high_council" ? "Sumo Consejo · Barrio" : profileLabel(key)}
             </option>)}
           </select>
         </label>}
@@ -688,7 +690,7 @@ export function PortalClient() {
           <div className="profile-avatar">{initials(data.currentMember.displayName)}</div>
           <div>
             <strong>{data.currentMember.displayName}</strong>
-            <span>{isAdmin ? "Administración Estaca" : organizationLabels[data.currentMember.reportScope]}</span>
+            <span>{isAdmin ? "Administración Estaca" : profileLabel(data.currentMember.reportScope)}</span>
             {scopes.includes("high_council") && organizations.length > 0 && <span style={{whiteSpace:"normal"}}>Sumo asig. a: {organizations.map((key) => organizationLabels[key]).join(", ")}</span>}
           </div>
           <Button variant="ghost" size="icon" aria-label="Cerrar sesión" onClick={() => void signOut()}><LogOut /></Button>
@@ -1272,7 +1274,10 @@ function OrganizationReportView({
   refresh: () => Promise<void>;
   post: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }) {
-  const organization = data.currentMember.reportScope as OrganizationScope;
+  const assignedOrg = data.currentMember.reportScope as OrganizationScope;
+  const asCouncil = data.currentMember.scopes.includes("high_council");
+  const organization = contributionKey(assignedOrg, asCouncil);
+  const counterpart = contributionKey(assignedOrg, !asCouncil);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [saveStates, setSaveStates] = useState<Record<string, "saving" | "saved" | "error">>({});
   const [expandedWard, setExpandedWard] = useState<{ key: string; wardId: number | null } | null>(null);
@@ -1327,7 +1332,7 @@ function OrganizationReportView({
             action: "save_organization_report",
             wardId,
             monthStart,
-            organization,
+            organization: assignedOrg,
             observation,
           });
           if (versions.current[key] === revision) {
@@ -1460,8 +1465,8 @@ function OrganizationReportView({
       <section className="report-intro organization-intro">
         <div>
           <span className="section-kicker">Informe mensual · {weekLabel(monthStart)}</span>
-          <h2>{organizationLabels[organization]}</h2>
-          <p>Registra una observación por cada barrio. Todo se guarda automáticamente mientras escribes.</p>
+          <h2>{scopeLabel(organization)}</h2>
+          <p>{asCouncil ? "Tu informe como sumo se guarda por separado del aporte de la organización." : "Registra una observación por cada barrio."} El guardado es automático.</p>
         </div>
         <Badge variant="outline"><Users /> {data.wards.length} barrios</Badge>
       </section>
@@ -1469,6 +1474,10 @@ function OrganizationReportView({
         {data.wards.map((ward) => {
           const existing = data.organizationReports.find((item) =>
             item.wardId === ward.id && item.monthStart === monthStart && item.organization === organization
+          );
+          const complement = data.organizationReports.find((item) =>
+            item.wardId === ward.id && item.monthStart === monthStart && item.organization === counterpart &&
+            item.approvalStatus === "approved" && item.observation.trim()
           );
           const occupied = data.occupiedSlots.some((slot) => slot.wardId === ward.id && slot.monthStart === monthStart);
           const key = `${scopeKey}:${ward.id}`;
@@ -1515,20 +1524,25 @@ function OrganizationReportView({
                 id={`organization-panel-${ward.id}`}
                 className={`organization-card-body ${expanded ? "" : "is-collapsed"}`}
               >
-                {occupied ? <p className="ward-summary-empty">Otro informante de tu organización tiene un aporte pendiente para este barrio y mes.</p> : <>
-                <label htmlFor={`organization-${ward.id}`}>Observación del mes</label>
+                {occupied ? <p className="ward-summary-empty">{asCouncil ? "Otro sumo asignado tiene un informe pendiente para esta organización, barrio y mes." : "Otro informante de tu organización tiene un aporte pendiente para este barrio y mes."}</p> : <>
+                <label htmlFor={`organization-${ward.id}`}>{asCouncil ? "Informe Sumo" : "Observación del mes"}</label>
                 <Textarea
                   id={`organization-${ward.id}`}
                   value={observation}
                   maxLength={TEXT_LIMIT}
                   onChange={(event) => updateObservation(ward.id, event.target.value)}
-                  placeholder={`Escribe lo observado por ${organizationLabels[organization]} en ${ward.name}…`}
+                  placeholder={`Escribe lo observado por ${scopeLabel(organization)} en ${ward.name}…`}
                   rows={5}
                   autoComplete="off"
                 />
                 <CharacterCount value={observation} />
                 {hasComments && !isBusy && <small className="organization-approval-note">{existing?.approvalStatus === "approved" ? "Publicado por Administración" : "Pendiente de aprobación"}</small>}
                 </>}
+                {complement && <aside style={{marginTop:12, padding:12, borderLeft:"3px solid #388392", background:"rgba(56,131,146,.08)", borderRadius:6, overflowWrap:"anywhere"}}>
+                  <strong>{scopeLabel(complement.organization)}</strong>
+                  <p style={{whiteSpace:"pre-wrap", margin:"6px 0"}}>{complement.observation}</p>
+                  <small>{complement.reporterName} · Publicado</small>
+                </aside>}
               </div>
             </article>
           );
@@ -1560,7 +1574,8 @@ function SharedInformationView({ data, monthStart, initialWard }: { data: Portal
             ? "Publicado" : report.status === "submitted" ? "Pendiente" : "Borrador",
         })))
     : published.map((item) => ({ ...item, date: item.approvedAt, submitted: true, status: "Publicado" }));
-  const organizationRows = visibleOrganizations.filter((item) => sourceFilter === "all" || item.organization === sourceFilter);
+  const organizationRows = visibleOrganizations.filter((item) => sourceFilter === "all" || item.organization === sourceFilter)
+    .sort((a, b) => scopeLabel(a.organization).localeCompare(scopeLabel(b.organization), "es"));
   const count = [...councilComments, ...organizationRows].filter((item) =>
     wardFilter === "all" || item.wardId === Number(wardFilter)).length;
   return (
@@ -1571,7 +1586,7 @@ function SharedInformationView({ data, monthStart, initialWard }: { data: Portal
       </section>
       <section className="panel report-browser-controls">
         <div><label>Barrio</label><Select value={wardFilter} onValueChange={setWardFilter}><SelectTrigger aria-label="Filtrar por barrio"><Building2 /><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todos los barrios</SelectItem>{data.wards.map((ward) => <SelectItem key={ward.id} value={String(ward.id)}>{ward.name}</SelectItem>)}</SelectContent></Select></div>
-        <div><label>Tipo de información</label><Select value={sourceFilter} onValueChange={setSourceFilter}><SelectTrigger aria-label="Filtrar por origen"><BookOpenCheck /><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Toda la información</SelectItem><SelectItem value="high_council">Sumo Consejo</SelectItem>{availableOrganizations.map((organization) => <SelectItem key={organization} value={organization}>{organizationLabels[organization]}</SelectItem>)}</SelectContent></Select></div>
+        <div><label>Tipo de información</label><Select value={sourceFilter} onValueChange={setSourceFilter}><SelectTrigger aria-label="Filtrar por origen"><BookOpenCheck /><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Toda la información</SelectItem><SelectItem value="high_council">Sumo Consejo</SelectItem>{availableOrganizations.map((organization) => <SelectItem key={organization} value={organization}>{scopeLabel(organization)}</SelectItem>)}</SelectContent></Select></div>
       </section>
       {data.wards.length === 0 ? <section className="panel digest-empty"><Building2 /><p>{isHighCouncil && !isAdmin ? "Aún no tienes barrios asignados para consultar." : "Aún no hay barrios disponibles."}</p></section> : (
         <section className="shared-information-grid">
@@ -1589,7 +1604,7 @@ function SharedInformationView({ data, monthStart, initialWard }: { data: Portal
                   {isAdmin && item.submitted && <HighlightButton source={{ type: "high_council", id: item.reportId, field: item.field }} text={item.text} />}
                 </div>)}
                 {organizations.map((item) => <div className="ward-comment organization" key={item.id}>
-                  <strong>{organizationLabels[item.organization]}{isAdmin && item.approvalStatus !== "approved" ? " · Pendiente" : ""}</strong>
+                  <strong>{scopeLabel(item.organization)}{isAdmin && item.approvalStatus !== "approved" ? " · Pendiente" : ""}</strong>
                   <p>{item.observation}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small>
                   {isAdmin && <HighlightButton source={{ type: "organization", id: item.id, field: "observation" }} text={item.observation} />}
                 </div>)}
@@ -1664,7 +1679,7 @@ function HistoryView({ data, onOpenReport, post, refresh }: { data: PortalData; 
       </section>}
       <section className="panel organization-history-panel">
         <div className="panel-heading"><div><span className="section-kicker">Organizaciones</span><h3>Historial de informaciones</h3></div><Badge variant="outline">{organizationHistory.length} registros</Badge></div>
-        {organizationHistory.length ? <div className="organization-history-list">{organizationHistory.map((item) => <article key={item.id}><div><strong>{organizationLabels[item.organization]}</strong><span>{item.wardName} · {weekLabel(item.monthStart)}</span></div><div className="history-org-actions"><Badge variant={item.approvalStatus === "approved" ? "default" : "secondary"}>{item.approvalStatus === "approved" ? "Publicado" : "Pendiente"}</Badge>{data.currentMember.role === "admin" && <Button variant="ghost" size="icon" className="danger-action" aria-label={`Eliminar información de ${item.wardName}`} onClick={() => void removeReport(item.id, "organization")}><Trash2 /></Button>}</div><p>{item.observation || "Sin observación escrita."}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></article>)}</div> : <div className="mini-empty">No hay informaciones de organizaciones para este filtro.</div>}
+        {organizationHistory.length ? <div className="organization-history-list">{organizationHistory.map((item) => <article key={item.id}><div><strong>{scopeLabel(item.organization)}</strong><span>{item.wardName} · {weekLabel(item.monthStart)}</span></div><div className="history-org-actions"><Badge variant={item.approvalStatus === "approved" ? "default" : "secondary"}>{item.approvalStatus === "approved" ? "Publicado" : "Pendiente"}</Badge>{data.currentMember.role === "admin" && <Button variant="ghost" size="icon" className="danger-action" aria-label={`Eliminar información de ${item.wardName}`} onClick={() => void removeReport(item.id, "organization")}><Trash2 /></Button>}</div><p>{item.observation || "Sin observación escrita."}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></article>)}</div> : <div className="mini-empty">No hay informaciones de organizaciones para este filtro.</div>}
       </section>
     </div>
   );
@@ -1692,7 +1707,7 @@ function AdminWardSummary({ data, monthStart }: { data: PortalData; monthStart: 
               <div className="admin-ward-title"><Building2 /><div><span>Barrio</span><h4>{ward.name}</h4></div></div>
               {!councilComments.length && !organizations.length ? <p className="ward-summary-empty">Sin comentarios registrados este mes.</p> : <div className="ward-comment-list">
                 {councilComments.map(([label, text]) => <div className="ward-comment" key={label}><strong>Sumo Consejo · {label}</strong><p>{text}</p></div>)}
-                {organizations.map((item) => <div className="ward-comment organization" key={item.id}><strong>{organizationLabels[item.organization]} · {item.approvalStatus === "approved" ? "Aprobado" : "Pendiente"}</strong><p>{item.observation}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></div>)}
+                {organizations.map((item) => <div className="ward-comment organization" key={item.id}><strong>{scopeLabel(item.organization)} · {item.approvalStatus === "approved" ? "Aprobado" : "Pendiente"}</strong><p>{item.observation}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></div>)}
               </div>}
             </article>
           );
@@ -1728,8 +1743,8 @@ function OrganizationReviewCard({ item, post, refresh }: { item: OrganizationRep
     finally { setBusy(false); }
   };
   return <article className={`review-card ${item.approvalStatus}`}>
-    <div className="review-card-heading"><div><span>{item.wardName}</span><h4>{organizationLabels[item.organization]}</h4><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></div><Badge variant={item.approvalStatus === "approved" ? "default" : "secondary"}>{item.approvalStatus === "approved" ? "Publicado" : "Pendiente"}</Badge></div>
-    <Textarea value={observation} maxLength={TEXT_LIMIT} onChange={(event) => setObservation(event.target.value)} rows={4} aria-label={`Información de ${organizationLabels[item.organization]} para ${item.wardName}`} />
+    <div className="review-card-heading"><div><span>{item.wardName}</span><h4>{scopeLabel(item.organization)}</h4><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></div><Badge variant={item.approvalStatus === "approved" ? "default" : "secondary"}>{item.approvalStatus === "approved" ? "Publicado" : "Pendiente"}</Badge></div>
+    <Textarea value={observation} maxLength={TEXT_LIMIT} onChange={(event) => setObservation(event.target.value)} rows={4} aria-label={`Información de ${scopeLabel(item.organization)} para ${item.wardName}`} />
     <CharacterCount value={observation} />
     {item.observation.trim() && <div className="review-highlight">
       <HighlightButton source={{ type: "organization", id: item.id, field: "observation" }} text={item.observation}

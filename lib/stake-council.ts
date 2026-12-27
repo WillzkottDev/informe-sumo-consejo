@@ -40,7 +40,15 @@ export type NoteSource =
   | { type: "organization"; id: number; field: "observation" }
   | { type: "high_council"; id: number; field: CouncilField };
 
-export function scopeLabel(scope: string) {
+// The unique monthly slot belongs to the organization or its assigned councillor.
+export type ContributionKey = OrganizationScope | `sumo:${OrganizationScope}`;
+
+export function contributionKey(org: OrganizationScope, council: boolean): ContributionKey {
+  return council ? `sumo:${org}` : org;
+}
+
+export function scopeLabel(scope: string): string {
+  if (scope.startsWith("sumo:")) return `${scopeLabel(scope.slice(5))} - Informe Sumo`;
   return Object.hasOwn(organizationLabels, scope)
     ? organizationLabels[scope as ReportScope]
     : scope;

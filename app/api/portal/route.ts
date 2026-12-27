@@ -1,4 +1,4 @@
-import { activeScope, splitProfile } from "@/lib/stake-council";
+import { activeScope, splitProfile, contributionKey, type OrganizationScope } from "@/lib/stake-council";
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { councilCommentPublications as publications, members, memberWards, organizationReports, reports, wards } from "@/db/schema";
@@ -53,6 +53,8 @@ export async function GET(request: Request) {
     const db = getDb();
 
     const isAdmin = member.role === "admin";
+    const contribution = member.reportScope === "high_council" ? member.reportScope
+      : contributionKey(member.reportScope, scopes.includes("high_council"));
     const isCouncillor = !isAdmin && member.reportScope === "high_council";
     const assignmentsForMember = db.select({ wardId: memberWards.wardId }).from(memberWards)
       .where(eq(memberWards.memberId, member.id));
@@ -108,7 +110,7 @@ export async function GET(request: Request) {
           .where(and(wardScope, isAdmin ? undefined : or(
             eq(organizationReports.approvalStatus, "approved"),
             isCouncillor ? undefined : and(
-              eq(organizationReports.organization, member.reportScope),
+              eq(organizationReports.organization, contribution),
               eq(organizationReports.reporterMemberId, member.id),
             ),
           )))
@@ -133,7 +135,7 @@ export async function GET(request: Request) {
           .where(and(wardScope, or(ne(reports.reporterMemberId, member.id), isNull(reports.reporterMemberId))))
       : await db.select({ wardId: organizationReports.wardId, monthStart: organizationReports.monthStart })
           .from(organizationReports).innerJoin(wards, eq(organizationReports.wardId, wards.id))
-          .where(and(wardScope, eq(organizationReports.organization, member.reportScope),
+          .where(and(wardScope, eq(organizationReports.organization, contribution),
             ne(organizationReports.approvalStatus, "approved"),
             or(ne(organizationReports.reporterMemberId, member.id), isNull(organizationReports.reporterMemberId))));
 
@@ -304,9 +306,12 @@ export async function POST(request: Request) {
       const monthStart = validateMonth(payload.monthStart);
       const validOrganizations = new Set(["primary", "relief_society", "young_women", "young_men", "jas", "single_adults", "temple_family_history", "missionary_work", "self_reliance", "seminary", "sunday_school"]);
       const requestedOrganization = cleanText(payload.organization, 30);
-      const organization = member.role === "admin" ? requestedOrganization : activeScope(member.reportScope, requestedOrganization);
-      if (organization !== requestedOrganization) throw new PortalError("La organización no corresponde a tu perfil.", 403);
-      if (!validOrganizations.has(organization)) throw new PortalError("La organización no es válida.");
+      const assigned = member.role === "admin" ? requestedOrganization : activeScope(member.reportScope, requestedOrganization);
+      if (assigned !== requestedOrganization) throw new PortalError("La organización no corresponde a tu perfil.", 403);
+      if (!validOrganizations.has(assigned)) throw new PortalError("La organización no es válida.");
+      // Derive authorship on the server, never from a user-supplied prefix.
+      const asCouncil = member.role !== "admin" && splitProfile(member.reportScope).scopes.includes("high_council");
+      const organization = contributionKey(assigned as OrganizationScope, asCouncil);
       const [ward] = await db.select({ id: wards.id }).from(wards).where(and(eq(wards.id, wardId), eq(wards.active, true)));
       if (!ward) throw new PortalError("El barrio ya no está disponible.", 404);
       const now = new Date().toISOString();
@@ -334,7 +339,7 @@ export async function POST(request: Request) {
           eq(organizationReports.reporterMemberId, member.id), eq(organizationReports.approvalStatus, "approved"),
         ),
       }).returning();
-      if (!saved) throw new PortalError("Otro informante de tu organización tiene un aporte pendiente en este barrio y mes.", 409);
+      if (!saved) throw new PortalError(asCouncil ? "Otro sumo asignado tiene un informe pendiente para esta organización, barrio y mes." : "Otro informante de tu organización tiene un aporte pendiente en este barrio y mes.", 409);
       return Response.json({ organizationReport: saved });
     }
 
