@@ -37,7 +37,7 @@ export const councilFieldKeys = Object.keys(councilFields) as CouncilField[];
 
 export type NoteSource =
   | { type: "message"; id: number; field: "body" }
-  | { type: "organization"; id: number; field: "observation" }
+  | { type: "organization" | "general"; id: number; field: "observation" }
   | { type: "high_council"; id: number; field: CouncilField };
 
 // The unique monthly slot belongs to the organization or its assigned councillor.

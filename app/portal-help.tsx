@@ -8,7 +8,7 @@ import { organizationLabels, type ReportScope } from "@/lib/stake-council";
 
 type Topic = { id: string; question: string; steps: string[]; view: string; link: string };
 
-function topicsFor(isAdmin: boolean, scope: ReportScope, assignedWards: string[]): Topic[] {
+function topicsFor(isAdmin: boolean, scope: ReportScope, assignedWards: string[], organizationCouncillor: boolean): Topic[] {
   if (isAdmin) return [
     { id: "inbox", question: "¿Dónde leo los mensajes dirigidos a la presidencia?", steps: [
       "Abre Mensajes a la presidencia y elige el mes en la cabecera.",
@@ -28,6 +28,11 @@ function topicsFor(isAdmin: boolean, scope: ReportScope, assignedWards: string[]
       "En Aprobaciones elige el mes. Busca el barrio y la sección en Comentarios del Sumo Consejo o en Aportes de organizaciones.",
       "Pulsa Aprobar y publicar en el comentario que revisaste. Lo verán todas las organizaciones y los sumos asignados al barrio. Los demás comentarios del informe se revisan por separado.",
       "Si cambia el texto, revisa la nueva versión. Puedes usar Retirar publicación para quitar un comentario de la consulta. Destacar guarda una nota privada para Administración.",
+    ], view: "approvals", link: "Ir a aprobaciones" },
+    { id: "general", question: "¿Cómo publico un comentario transversal en todos los barrios?", steps: [
+      "En Aprobaciones, elige el mes y busca la tarjeta «Comentario transversal · Todos los barrios» en Aportes de organizaciones.",
+      "Pulsa Aprobar y publicar una sola vez. El comentario aparecerá en cada barrio de la consulta. En el historial contará como un único registro.",
+      "Retirar publicación lo oculta en todos los barrios. Las observaciones propias de cada barrio se revisan por separado.",
     ], view: "approvals", link: "Ir a aprobaciones" },
     { id: "overview", question: "¿Qué barrios enviaron su informe del mes?", steps: [
       "En Resumen Estaca, elige el mes y revisa Estado por barrio.",
@@ -57,6 +62,14 @@ function topicsFor(isAdmin: boolean, scope: ReportScope, assignedWards: string[]
         "Cuando Administración lo publique, aparecerá en Consulta de informes. Si cambias el texto, Administración volverá a revisarlo.",
       ], view: "report", link: "Abrir mi informe de organización",
     }]),
+    ...(!isCouncil && !organizationCouncillor ? [{
+      id: "general", question: "¿Cómo agrego un comentario transversal a todos los barrios?", steps: [
+        "Selecciona la organización y el mes. En Comentario transversal, antes del primer barrio, pulsa Agregar.",
+        "Escribe lo que se aplica a todos los barrios y espera el guardado automático. Las observaciones de cada barrio son independientes.",
+        "Administración lo publica una sola vez. Si editas el texto, deberá aprobarlo de nuevo. Para quitarlo de todos los barrios, pulsa Eliminar y confirma.",
+        "Si otro informante de la organización ya lo registró, puedes seguir completando los barrios disponibles.",
+      ], view: "report", link: "Abrir mi informe de organización",
+    }] : []),
     { id: "message", question: "¿Cómo envío un mensaje directo a la presidencia?", steps: [
       "Abre Mensaje directo a la presidencia. Elige el mes y selecciona Comentario, Enfoque o Solicitud de apoyo.",
       "Escribe el mensaje y pulsa Enviar mensaje. Podrás revisarlo en Mis mensajes enviados.",
@@ -80,14 +93,15 @@ function normalize(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
-export function HelpView({ isAdmin, scope, assignedWards, navigate }: {
+export function HelpView({ isAdmin, scope, assignedWards, navigate, organizationCouncillor = false }: {
+  organizationCouncillor?: boolean;
   isAdmin: boolean; scope: ReportScope; assignedWards: string[]; navigate: (view: string) => void;
 }) {
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const prefix = useId();
   const words = normalize(search).trim().split(/\s+/);
-  const topics = topicsFor(isAdmin, scope, assignedWards).filter((topic) => {
+  const topics = topicsFor(isAdmin, scope, assignedWards, organizationCouncillor).filter((topic) => {
     const content = normalize([topic.question, ...topic.steps].join(" "));
     return words.every((word) => content.includes(word));
   });

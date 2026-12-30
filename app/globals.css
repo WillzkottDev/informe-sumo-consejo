@@ -158,3 +158,43 @@
 }
 
 .review-comment-text { margin: 12px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Informe mensual de organización */
+.general-editor { padding: 18px 20px; background: #f5fbff; border: 1px solid #b9d9e8; }
+.general-heading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.general-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; color: #016688; background: #dfeff7; }
+.general-icon svg { width: 20px; height: 20px; }
+.general-heading-copy { flex: 1 1 210px; min-width: 0; }
+.general-heading h3 { color: #003c61; font-size: 18px; line-height: 1.25; font-weight: 650; letter-spacing: -.02em; }
+.general-heading p { margin: 4px 0 0; color: #456379; font-size: 13px; line-height: 1.45; }
+.general-heading .autosave-indicator { color: #385772; background: #e3eff6; }
+.general-heading .autosave-indicator.saved { color: #165e49; background: #dff3eb; }
+.general-heading .autosave-indicator.saving { color: #765819; background: #fff1c7; }
+.general-heading button { background: white; color: #005574; border-color: #aacdda; font-weight: 600; cursor: pointer; }
+.general-up { transform: rotate(180deg); }
+#general-body { margin-top: 14px; }
+#general-body label { display: block; margin-bottom: 7px; color: #224e67; font-size: 13px; font-weight: 650; }
+#general-body textarea { min-height: 92px; background: white; resize: vertical; }
+.general-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.general-actions small { flex: 1 1 220px; }
+.general-actions [role="alert"] { font-size: 13px; color: #a3312b; flex-basis: 100%; }
+.general-editor small, .general-preview small, #general-body .character-count { font-size: 12px; line-height: 1.45; color: #4e697a; }
+.general-preview { margin: 12px 0; border-radius: 8px; padding: 9px 11px; }
+.general-preview, .ward-comment.general { background: #edf7fc; color: #115571; overflow-wrap: anywhere; }
+.general-preview summary { font-size: 12px; line-height: 1.45; font-weight: 600; cursor: pointer; }
+.general-preview summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; }
+.general-text { margin: 8px 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 14px; color: #26485f; line-height: 1.5; }
+.ward-comment.general { border-left-color: #3691ab; }
+.organization-history-list p { overflow-wrap: anywhere; }
+@media screen and (max-width: 760px) {
+  .general-editor { padding: 15px 14px; }
+  .general-heading { gap: 10px; align-items: center; }
+  .general-heading-copy { flex-basis: calc(100% - 50px); }
+  .general-heading h3 { font-size: 17px; }
+  .general-heading .autosave-indicator { flex-shrink: 1; text-align: left; max-width: calc(100% - 122px); }
+  .general-heading button { min-height: 40px; margin-left: auto; }
+  #general-body textarea { font-size: 16px; }
+  .general-actions button { min-height: 40px; }
+  .general-preview { margin-top: 0; }
+  .general-preview summary { font-size: 13px; padding: 4px 0; }
+}

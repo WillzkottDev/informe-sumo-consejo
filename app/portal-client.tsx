@@ -94,7 +94,8 @@ type Member = {
 };
 type OrganizationReport = {
   id: number;
-  wardId: number;
+  wardId: number | null;
+  revision?: string;
   wardName: string;
   monthStart: string;
   organization: ContributionKey;
@@ -155,6 +156,7 @@ type PortalData = {
   publishedCouncilComments: PublishedCouncilComment[];
   occupiedSlots: { wardId: number; monthStart: string }[];
   organizationReports: OrganizationReport[];
+  occupiedGeneralMonths: string[];
   members: Member[];
   assignments: Assignment[];
   currentAssignmentWardIds: number[];
@@ -163,6 +165,18 @@ type ReportForm = Omit<
   Report,
   "id" | "wardName" | "reporterName" | "submittedAt" | "updatedAt"
 >;
+
+function reportKey(item: OrganizationReport) {
+  return `${item.wardId === null ? "general" : "ward"}-${item.id}`;
+}
+
+function appliesToWard(item: OrganizationReport, ward: number) {
+  return item.wardId === null || item.wardId === ward;
+}
+
+function reportSource(item: OrganizationReport) {
+  return { type: item.wardId === null ? "general" : "organization", id: item.id, field: "observation" } as const;
+}
 
 const EMPTY_FORM: ReportForm = {
   wardId: 0,
@@ -286,6 +300,20 @@ export function PortalClient() {
   const [autoSaveState, setAutoSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const requestedScope = useRef<ReportScope>("high_council");
   const [pendingOrg] = useState(() => new Set<string>());
+  const generalPending = useCallback(() => {
+    if (![...pendingOrg].some((key) => key.startsWith("general:"))) return false;
+    toast.error("Espera el guardado del comentario transversal o revisa los cambios pendientes.");
+    return true;
+  }, [pendingOrg]);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (![...pendingOrg].some((key) => key.startsWith("general:"))) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pendingOrg]);
   const reportEdited = useRef(false);
   const editRevision = useRef(0);
   const formScope = useRef("");
@@ -490,7 +518,18 @@ export function PortalClient() {
     }
   };
 
+  const saveGeneralLocally = useCallback((org: OrganizationScope, month: string, saved: OrganizationReport | null) => {
+    setData((current) => {
+      if (!current || current.currentMember.reportScope !== org) return current;
+      const rest = current.organizationReports.filter((item) =>
+        item.wardId !== null || item.organization !== org || item.monthStart !== month);
+      return { ...current, organizationReports: saved ? [saved, ...rest] : rest };
+    });
+    void refresh();
+  }, [refresh]);
+
   const signOut = async () => {
+    if (generalPending()) return;
     await post({ action: "logout" });
     window.location.reload();
   };
@@ -569,6 +608,7 @@ export function PortalClient() {
   };
 
   const navigate = (view: string) => {
+    if (view !== activeView && generalPending()) return;
     setOpenedWard(null);
     setActiveView(view);
     setMobileNav(false);
@@ -721,7 +761,7 @@ export function PortalClient() {
           {(
             <div className="week-picker">
               <span>Mes</span>
-              <Select value={weekStart} onValueChange={setWeekStart}>
+              <Select value={weekStart} onValueChange={(value) => { if (!generalPending()) setWeekStart(value); }}>
                 <SelectTrigger aria-label="Seleccionar mes">
                   <CalendarDays />
                   <SelectValue />
@@ -775,12 +815,12 @@ export function PortalClient() {
               onSave={saveReport}
               autoSaveState={autoSaveState}
               onGoAdmin={() => setActiveView("admin")}
-            /> : <OrganizationReportView pendingKeys={pendingOrg} data={data} monthStart={weekStart} refresh={refresh} post={post} />}
+            /> : <OrganizationReportView onGeneralSaved={saveGeneralLocally} pendingKeys={pendingOrg} data={data} monthStart={weekStart} refresh={refresh} post={post} />}
           </TabsContent>}
           <TabsContent value="history">
             <HistoryView data={data} onOpenReport={openReport} post={post} refresh={refresh} />
           </TabsContent>
-          <TabsContent value="help"><HelpView isAdmin={isAdmin} scope={data.currentMember.reportScope}
+          <TabsContent value="help"><HelpView isAdmin={isAdmin} organizationCouncillor={organizationCouncillor} scope={data.currentMember.reportScope}
             assignedWards={data.wards.filter((ward) => data.currentAssignmentWardIds.includes(ward.id)).map((ward) => ward.name)}
             navigate={navigate} /></TabsContent>
           <TabsContent value="presidency"><PresidencyView scope={data.currentMember.reportScope} isAdmin={isAdmin} month={weekStart} /></TabsContent>
@@ -1263,7 +1303,155 @@ function ReportSection({
   );
 }
 
+function GeneralCommentEditor({ item, occupied, memberId, month, organization, post, pendingKeys, onSaved, refresh }: ReviewActions & {
+  item?: OrganizationReport;
+  occupied: boolean;
+  memberId: number;
+  month: string;
+  organization: OrganizationScope;
+  pendingKeys: Set<string>;
+  onSaved: (org: OrganizationScope, month: string, saved: OrganizationReport | null) => void;
+}) {
+  const [open, setOpen] = useState(Boolean(item));
+  const [draft, setDraft] = useState<{ text: string; base?: OrganizationReport } | null>(null);
+  const [writing, setWriting] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const key = `general:${month}:${organization}`;
+  const locked = occupied || Boolean(item && item.reporterMemberId !== memberId);
+  const readOnly = locked && !draft;
+  const text = draft?.text ?? item?.observation ?? "";
+  const clearing = Boolean(draft && !draft.text.trim() && draft.base);
+  const busy = writing || removing;
+
+  // Only one save at a time. Edits made during a request inherit its new
+  // revision, while an external refresh can never replace a local draft.
+  useEffect(() => {
+    if (!draft || busy || error || clearing) return;
+    const timer = window.setTimeout(async () => {
+      setWriting(true);
+      try {
+        const result = await post({ action: "save_general_comment", monthStart: month, organization,
+          observation: draft.text, revision: draft.base?.revision ?? null });
+        const saved = result.generalComment as OrganizationReport;
+        onSaved(organization, month, saved);
+        setDraft((current) => current && current !== draft && current.text.trim() !== saved.observation
+          ? { ...current, base: saved } : null);
+      } catch (reason) {
+        const changed = (reason as { status?: number }).status === 409;
+        setConflict(changed);
+        setError(reason instanceof Error ? reason.message : "No se pudo guardar el comentario.");
+        if (changed) void refresh();
+      } finally { setWriting(false); }
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [draft, busy, error, clearing, post, month, organization, onSaved, refresh]);
+
+  useEffect(() => {
+    if (!draft && !busy) pendingKeys.delete(key);
+  }, [draft, busy, pendingKeys, key]);
+
+  const discard = () => {
+    setDraft(null);
+    setError("");
+    setConflict(false);
+    pendingKeys.delete(key);
+    if (conflict) void refresh();
+  };
+
+  const remove = async () => {
+    if (!item || busy || !window.confirm("¿Eliminar el comentario transversal de todos los barrios de este mes? Se conservarán las observaciones de cada barrio.")) return;
+    setRemoving(true);
+    pendingKeys.add(key);
+    try {
+      await post({ action: "delete_general_comment", monthStart: month, organization, revision: draft?.base?.revision ?? item.revision });
+      onSaved(organization, month, null);
+      discard();
+      setOpen(false);
+      toast.success("Comentario transversal eliminado");
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "No se pudo eliminar el comentario.");
+      if ((reason as {status?: number}).status === 409) {
+        if (draft) {
+          setConflict(true);
+          setError("El comentario cambió. Actualiza la versión guardada antes de eliminarlo.");
+        }
+        void refresh();
+      }
+    } finally { setRemoving(false); }
+  };
+
+  const status = removing ? "Eliminando…" : error ? "Sin guardar" : clearing ? "Por confirmar"
+    : draft || writing ? "Guardando…" : occupied ? "En revisión"
+    : item?.approvalStatus === "approved" ? "Publicado" : item ? "Guardado · Pendiente de aprobación" : "Opcional";
+  return <section className="panel general-editor" aria-labelledby="general-title">
+    <div className="general-heading">
+      <div className="general-icon"><NotebookPen aria-hidden="true" /></div>
+      <div className="general-heading-copy">
+        <h3 id="general-title">Comentario transversal</h3>
+        <p id="general-description">{occupied
+          ? "Otro informante ya tiene un comentario transversal en revisión para este mes."
+          : "Se aplica a todos los barrios de este mes. Cada barrio conserva su propia observación."}</p>
+      </div>
+      <span role="status" className={`autosave-indicator ${busy || draft ? "saving" : item ? "saved" : ""}`}>{status}</span>
+      {(!occupied || draft) && <Button variant="outline" size="sm" type="button" aria-expanded={open}
+        aria-controls="general-body" disabled={!!draft || busy}
+        onClick={() => {
+          setOpen(!open);
+          if (!open && !readOnly) window.requestAnimationFrame(() => field.current?.focus());
+        }}>
+        {open ? <ChevronDown className="general-up" /> : item ? <ChevronDown /> : <Plus />}
+        {open ? "Cerrar" : item ? (readOnly ? "Ver" : "Editar") : "Agregar"}
+      </Button>}
+    </div>
+    <div id="general-body" hidden={!open || (occupied && !draft)}>
+      {readOnly ? item && <>
+        <p className="general-text">{item.observation}</p>
+        <small>Publicado · {item.reporterName}</small>
+      </> : <>
+        <label htmlFor="general-comment">Para todos los barrios · {weekLabel(month)}</label>
+        <Textarea ref={field} id="general-comment" value={text} maxLength={TEXT_LIMIT} rows={3} autoComplete="off"
+          aria-describedby="general-description" aria-invalid={!!error} disabled={removing} readOnly={conflict}
+          placeholder="Por ejemplo, durante el mes se realizó una capacitación para todas las presidencias de barrio."
+          onChange={(event) => {
+            const value = event.target.value;
+            const base = draft ? draft.base : item;
+            if (!writing && value === (base?.observation ?? "")) {
+              discard();
+              return;
+            }
+            if (!writing && !base && !value.trim()) {
+              discard();
+              return;
+            }
+            pendingKeys.add(key);
+            setDraft({ text: value, base });
+            setError("");
+          }} />
+        <CharacterCount value={text} />
+        <div className="general-actions">
+          <small>{clearing ? "Pulsa Eliminar para quitar el comentario de todos los barrios o recupera el texto anterior."
+            : item?.approvalStatus === "approved" && !draft ? "Si cambias el texto, Administración deberá aprobarlo de nuevo."
+            : "Guardado automático. Administración lo revisa una sola vez antes de publicarlo."}</small>
+          {error && <span role="alert">{error}</span>}
+          {error && !conflict && <Button size="sm" variant="outline" onClick={() => setError("")}>Reintentar</Button>}
+          {(clearing || error) && <Button variant="outline" size="sm" disabled={busy} onClick={discard}>
+            {conflict ? "Descartar y actualizar" : "Deshacer cambios"}
+          </Button>}
+          {item && !locked && !conflict && <Button variant="ghost" className="danger-action" size="sm"
+            aria-label="Eliminar comentario transversal" disabled={busy || (!!draft && !clearing)} onClick={() => void remove()}>
+            <Trash2 /> Eliminar
+          </Button>}
+        </div>
+      </>}
+    </div>
+  </section>;
+}
+
 function OrganizationReportView({
+  onGeneralSaved,
   pendingKeys,
   data,
   monthStart,
@@ -1271,6 +1459,7 @@ function OrganizationReportView({
   post,
 }: {
   pendingKeys: Set<string>;
+  onGeneralSaved: (org: OrganizationScope, month: string, saved: OrganizationReport | null) => void;
   data: PortalData;
   monthStart: string;
   refresh: () => Promise<void>;
@@ -1289,6 +1478,9 @@ function OrganizationReportView({
   const latestDrafts = useRef<Record<string, string>>({});
   const saveQueues = useRef<Record<string, Promise<void>>>({});
   const scopeKey = `${monthStart}:${organization}`;
+  const general = data.organizationReports.find((item) => item.wardId === null &&
+    item.monthStart === monthStart && item.organization === assignedOrg &&
+    (!asCouncil || item.approvalStatus === "approved"));
 
   // El primer barrio aparece abierto al cambiar de mes u organización.
   const expandedWardId = expandedWard?.key === scopeKey
@@ -1468,10 +1660,14 @@ function OrganizationReportView({
         <div>
           <span className="section-kicker">Informe mensual · {weekLabel(monthStart)}</span>
           <h2>{scopeLabel(organization)}</h2>
-          <p>{asCouncil ? "Registra solo observaciones de esta organización en cada barrio. Tu aporte es independiente del informe mensual de barrio." : "Registra una observación por cada barrio."} El guardado es automático.</p>
+          <p>{asCouncil ? "Registra solo observaciones de esta organización en cada barrio. Tu aporte es independiente del informe mensual de barrio." : "Puedes escribir un comentario para todos los barrios y agregar detalles en cada uno."} El guardado es automático.</p>
         </div>
         <Badge variant="outline"><Users /> {data.wards.length} barrios</Badge>
       </section>
+      {!asCouncil && data.wards.length > 0 && <GeneralCommentEditor
+        key={scopeKey} item={general} occupied={data.occupiedGeneralMonths?.includes(monthStart) ?? false}
+        memberId={data.currentMember.id} month={monthStart} organization={assignedOrg}
+        post={post} refresh={refresh} onSaved={onGeneralSaved} pendingKeys={pendingKeys} />}
       <section className="organization-grid">
         {data.wards.map((ward) => {
           const existing = data.organizationReports.find((item) =>
@@ -1496,7 +1692,7 @@ function OrganizationReportView({
               ? "No se pudo guardar"
               : hasComments
                 ? "Cambios guardados"
-                : "Sin comentarios";
+                : general && !asCouncil ? "Solo transversal" : "Sin comentarios";
           const expanded = expandedWardId === ward.id;
           return (
             <article className={`panel organization-card organization-tone-${tone}`} key={ward.id}>
@@ -1526,8 +1722,14 @@ function OrganizationReportView({
                 id={`organization-panel-${ward.id}`}
                 className={`organization-card-body ${expanded ? "" : "is-collapsed"}`}
               >
+                {general && <details className="general-preview">
+                  <summary>Comentario transversal{asCouncil ? ` · ${scopeLabel(general.organization)}` : ""}
+                    {general.approvalStatus === "pending" ? " · Pendiente" : " · Publicado"}</summary>
+                  <p className="general-text">{general.observation}</p>
+                  <small>{general.reporterName} · Todos los barrios</small>
+                </details>}
                 {occupied ? <p className="ward-summary-empty">{asCouncil ? "Otro sumo asignado tiene un informe pendiente para esta organización, barrio y mes." : "Otro informante de tu organización tiene un aporte pendiente para este barrio y mes."}</p> : <>
-                <label htmlFor={`organization-${ward.id}`}>{asCouncil ? "Informe Sumo" : "Observación del mes"}</label>
+                <label htmlFor={`organization-${ward.id}`}>{asCouncil ? "Informe Sumo" : "Observación del barrio"}</label>
                 <Textarea
                   id={`organization-${ward.id}`}
                   value={observation}
@@ -1579,7 +1781,7 @@ function SharedInformationView({ data, monthStart, initialWard }: { data: Portal
   const organizationRows = visibleOrganizations.filter((item) => sourceFilter === "all" || item.organization === sourceFilter)
     .sort((a, b) => scopeLabel(a.organization).localeCompare(scopeLabel(b.organization), "es"));
   const count = [...councilComments, ...organizationRows].filter((item) =>
-    wardFilter === "all" || item.wardId === Number(wardFilter)).length;
+    wardFilter === "all" || item.wardId === null || item.wardId === Number(wardFilter)).length;
   return (
     <div className="view-stack shared-view">
       <section className="history-heading">
@@ -1594,7 +1796,7 @@ function SharedInformationView({ data, monthStart, initialWard }: { data: Portal
         <section className="shared-information-grid">
           {selectedWards.map((ward) => {
             const wardId = ward.id;
-            const organizations = organizationRows.filter((item) => item.wardId === wardId);
+            const organizations = organizationRows.filter((item) => appliesToWard(item, wardId));
             const comments = councilComments.filter((item) => item.wardId === wardId);
             const hasContent = Boolean(organizations.length || comments.length);
             return <article className="panel shared-ward-card" key={wardId}>
@@ -1605,10 +1807,10 @@ function SharedInformationView({ data, monthStart, initialWard }: { data: Portal
                   <small>{item.reporterName} · {dateTime(item.date)}</small>
                   {isAdmin && item.submitted && <HighlightButton source={{ type: "high_council", id: item.reportId, field: item.field }} text={item.text} />}
                 </div>)}
-                {organizations.map((item) => <div className="ward-comment organization" key={item.id}>
-                  <strong>{scopeLabel(item.organization)}{isAdmin && item.approvalStatus !== "approved" ? " · Pendiente" : ""}</strong>
+                {organizations.map((item) => <div className={`ward-comment organization${item.wardId === null ? " general" : ""}`} key={reportKey(item)}>
+                  <strong>{scopeLabel(item.organization)}{item.wardId === null && " · Transversal a todos los barrios"}{isAdmin && item.approvalStatus !== "approved" ? " · Pendiente" : ""}</strong>
                   <p>{item.observation}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small>
-                  {isAdmin && <HighlightButton source={{ type: "organization", id: item.id, field: "observation" }} text={item.observation} />}
+                  {isAdmin && <HighlightButton source={reportSource(item)} text={item.observation} />}
                 </div>)}
               </div> : <p className="ward-summary-empty">No hay información disponible para este mes y filtro.</p>}
             </article>;
@@ -1629,14 +1831,20 @@ function HistoryView({ data, onOpenReport, post, refresh }: { data: PortalData; 
       (statusFilter === "all" || report.status === statusFilter),
   );
   const councilHistory = data.publishedCouncilComments.filter((item) => wardFilter === "all" || item.wardId === Number(wardFilter));
-  const organizationHistory = data.organizationReports.filter((report) => wardFilter === "all" || report.wardId === Number(wardFilter));
-  const removeReport = async (reportId: number, reportType: "high_council" | "organization") => {
-    if (!window.confirm("¿Eliminar definitivamente este informe y su texto? Esta acción no se puede deshacer.")) return;
+  const organizationHistory = data.organizationReports
+    .filter((report) => wardFilter === "all" || appliesToWard(report, Number(wardFilter)))
+    .sort((a, b) => b.monthStart.localeCompare(a.monthStart));
+  const removeReport = async (reportId: number, reportType: "high_council" | "organization" | "general", revision?: string) => {
+    if (!window.confirm(reportType === "general" ? "¿Eliminar el comentario transversal de todos los barrios de este mes?" :
+      "¿Eliminar definitivamente este informe y su texto? Esta acción no se puede deshacer.")) return;
     try {
-      await post({ action: "delete_report", reportId, reportType });
+      await post(reportType === "general" ? { action: "delete_general_comment", reportId, revision } : { action: "delete_report", reportId, reportType });
       toast.success("Informe eliminado");
       await refresh();
-    } catch (error) { toast.error(error instanceof Error ? error.message : "No fue posible eliminar el informe."); }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No fue posible eliminar el informe.");
+      if ((error as { status?: number }).status === 409) await refresh();
+    }
   };
   return (
     <div className="view-stack">
@@ -1681,7 +1889,7 @@ function HistoryView({ data, onOpenReport, post, refresh }: { data: PortalData; 
       </section>}
       <section className="panel organization-history-panel">
         <div className="panel-heading"><div><span className="section-kicker">Organizaciones</span><h3>Historial de informaciones</h3></div><Badge variant="outline">{organizationHistory.length} registros</Badge></div>
-        {organizationHistory.length ? <div className="organization-history-list">{organizationHistory.map((item) => <article key={item.id}><div><strong>{scopeLabel(item.organization)}</strong><span>{item.wardName} · {weekLabel(item.monthStart)}</span></div><div className="history-org-actions"><Badge variant={item.approvalStatus === "approved" ? "default" : "secondary"}>{item.approvalStatus === "approved" ? "Publicado" : "Pendiente"}</Badge>{data.currentMember.role === "admin" && <Button variant="ghost" size="icon" className="danger-action" aria-label={`Eliminar información de ${item.wardName}`} onClick={() => void removeReport(item.id, "organization")}><Trash2 /></Button>}</div><p>{item.observation || "Sin observación escrita."}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></article>)}</div> : <div className="mini-empty">No hay informaciones de organizaciones para este filtro.</div>}
+        {organizationHistory.length ? <div className="organization-history-list">{organizationHistory.map((item) => <article key={reportKey(item)}><div><strong>{scopeLabel(item.organization)}{item.wardId === null && " · Transversal"}</strong><span>{item.wardName} · {weekLabel(item.monthStart)}</span></div><div className="history-org-actions"><Badge variant={item.approvalStatus === "approved" ? "default" : "secondary"}>{item.approvalStatus === "approved" ? "Publicado" : "Pendiente"}</Badge>{data.currentMember.role === "admin" && <Button variant="ghost" size="icon" className="danger-action" aria-label={`Eliminar información de ${item.wardName}`} onClick={() => void removeReport(item.id, item.wardId === null ? "general" : "organization", item.revision)}><Trash2 /></Button>}</div><p>{item.observation || "Sin observación escrita."}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></article>)}</div> : <div className="mini-empty">No hay informaciones de organizaciones para este filtro.</div>}
       </section>
     </div>
   );
@@ -1697,7 +1905,7 @@ function AdminWardSummary({ data, monthStart }: { data: PortalData; monthStart: 
       <div className="admin-ward-grid">
         {data.wards.map((ward) => {
           const council = data.reports.find((item) => item.wardId === ward.id && item.weekStart === monthStart);
-          const organizations = data.organizationReports.filter((item) => item.wardId === ward.id && item.monthStart === monthStart && item.observation);
+          const organizations = data.organizationReports.filter((item) => appliesToWard(item, ward.id) && item.monthStart === monthStart && item.observation);
           const councilComments = council ? [
             ["Reunión Sacramental", council.sacramentalObservation],
             ["Consejo de Barrio", council.wardCouncilObservation],
@@ -1709,7 +1917,7 @@ function AdminWardSummary({ data, monthStart }: { data: PortalData; monthStart: 
               <div className="admin-ward-title"><Building2 /><div><span>Barrio</span><h4>{ward.name}</h4></div></div>
               {!councilComments.length && !organizations.length ? <p className="ward-summary-empty">Sin comentarios registrados este mes.</p> : <div className="ward-comment-list">
                 {councilComments.map(([label, text]) => <div className="ward-comment" key={label}><strong>Sumo Consejo · {label}</strong><p>{text}</p></div>)}
-                {organizations.map((item) => <div className="ward-comment organization" key={item.id}><strong>{scopeLabel(item.organization)} · {item.approvalStatus === "approved" ? "Aprobado" : "Pendiente"}</strong><p>{item.observation}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></div>)}
+                {organizations.map((item) => <div className={`ward-comment organization${item.wardId === null ? " general" : ""}`} key={reportKey(item)}><strong>{scopeLabel(item.organization)}{item.wardId === null && " · Transversal"} · {item.approvalStatus === "approved" ? "Aprobado" : "Pendiente"}</strong><p>{item.observation}</p><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></div>)}
               </div>}
             </article>
           );
@@ -1720,12 +1928,15 @@ function AdminWardSummary({ data, monthStart }: { data: PortalData; monthStart: 
 }
 
 function OrganizationReviewCard({ item, post, refresh }: { item: OrganizationReport; post: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>; refresh: () => Promise<void> }) {
+  const general = item.wardId === null;
   const [observation, setObservation] = useState(item.observation);
   const [busy, setBusy] = useState(false);
   const save = async (approvalStatus: "pending" | "approved") => {
     setBusy(true);
     try {
-      await post({ action: "review_organization_report", reportId: item.id, observation, approvalStatus, previousObservation: item.observation, previousStatus: item.approvalStatus });
+      await post(general
+        ? { action: "review_general_comment", reportId: item.id, revision: item.revision, observation, approvalStatus }
+        : { action: "review_organization_report", reportId: item.id, observation, approvalStatus, previousObservation: item.observation, previousStatus: item.approvalStatus });
       toast.success(approvalStatus === "approved" ? "Información aprobada y publicada" : "Cambios guardados como pendientes");
       await refresh();
     } catch (error) {
@@ -1735,25 +1946,29 @@ function OrganizationReviewCard({ item, post, refresh }: { item: OrganizationRep
     finally { setBusy(false); }
   };
   const remove = async () => {
-    if (!window.confirm("¿Eliminar definitivamente esta información? Esta acción no se puede deshacer.")) return;
+    if (!window.confirm(general ? "¿Eliminar el comentario transversal de todos los barrios de este mes?" : "¿Eliminar definitivamente esta información? Esta acción no se puede deshacer.")) return;
     setBusy(true);
     try {
-      await post({ action: "delete_report", reportId: item.id, reportType: "organization" });
+      await post(general
+        ? { action: "delete_general_comment", reportId: item.id, revision: item.revision }
+        : { action: "delete_report", reportId: item.id, reportType: "organization" });
       toast.success("Información eliminada");
       await refresh();
-    } catch (error) { toast.error(error instanceof Error ? error.message : "No fue posible eliminar."); }
-    finally { setBusy(false); }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No fue posible eliminar.");
+      if ((error as { status?: number }).status === 409) await refresh();
+    } finally { setBusy(false); }
   };
   return <article className={`review-card ${item.approvalStatus}`}>
-    <div className="review-card-heading"><div><span>{item.wardName}</span><h4>{scopeLabel(item.organization)}</h4><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></div><Badge variant={item.approvalStatus === "approved" ? "default" : "secondary"}>{item.approvalStatus === "approved" ? "Publicado" : "Pendiente"}</Badge></div>
+    <div className="review-card-heading"><div><span>{general && "Comentario transversal · "}{item.wardName}</span><h4>{scopeLabel(item.organization)}</h4><small>{item.reporterName} · {dateTime(item.updatedAt)}</small></div><Badge variant={item.approvalStatus === "approved" ? "default" : "secondary"}>{item.approvalStatus === "approved" ? "Publicado" : "Pendiente"}</Badge></div>
     <Textarea value={observation} maxLength={TEXT_LIMIT} onChange={(event) => setObservation(event.target.value)} rows={4} aria-label={`Información de ${scopeLabel(item.organization)} para ${item.wardName}`} />
     <CharacterCount value={observation} />
     {item.observation.trim() && <div className="review-highlight">
-      <HighlightButton source={{ type: "organization", id: item.id, field: "observation" }} text={item.observation}
+      <HighlightButton source={reportSource(item)} text={item.observation}
         disabled={busy || observation !== item.observation} />
       {observation !== item.observation && <small>Guarda tus cambios para destacar la versión editada.</small>}
     </div>}
-    <div className="review-actions"><Button variant="ghost" className="danger-action" disabled={busy} onClick={() => void remove()}><Trash2 /> Eliminar</Button><Button variant="outline" disabled={busy} onClick={() => void save("pending")}><Save /> {item.approvalStatus === "approved" ? "Retirar publicación" : "Guardar cambios"}</Button><Button disabled={busy || !observation.trim() || (item.approvalStatus === "approved" && observation === item.observation)} onClick={() => void save("approved")}><CheckCircle2 /> Aprobar y publicar</Button></div>
+    <div className="review-actions"><Button variant="ghost" className="danger-action" disabled={busy} onClick={() => void remove()}><Trash2 /> Eliminar</Button><Button variant="outline" disabled={busy || (general && !observation.trim())} onClick={() => void save("pending")}><Save /> {item.approvalStatus === "approved" ? "Retirar publicación" : "Guardar cambios"}</Button><Button disabled={busy || !observation.trim() || (item.approvalStatus === "approved" && observation === item.observation)} onClick={() => void save("approved")}><CheckCircle2 /> Aprobar y publicar</Button></div>
   </article>;
 }
 
@@ -1812,10 +2027,11 @@ function ApprovalPanel({ data, monthStart, post, refresh }: ReviewActions & { da
         : <div className="mini-empty">Aún no hay comentarios enviados por el Sumo Consejo para este mes.</div>}
     </section>
     <section className="panel admin-panel approval-panel">
-      <div className="panel-heading"><div><span className="section-kicker">{weekLabel(monthStart)}</span><h3>Aportes de organizaciones</h3></div>
+      <div className="panel-heading"><div><span className="section-kicker">{weekLabel(monthStart)}</span><h3>Aportes de organizaciones</h3>
+        {organizations.some((item) => item.wardId === null) && <p>Al aprobar un comentario transversal se publica en todos los barrios del mes. Las observaciones de cada barrio se revisan por separado.</p>}</div>
         <Badge variant="outline">{organizations.filter((item) => item.approvalStatus === "pending").length} pendientes</Badge></div>
       {organizations.length ? <div className="review-grid">{organizations.map((item) =>
-        <OrganizationReviewCard key={`${item.id}-${item.updatedAt}`} item={item} post={post} refresh={refresh} />)}</div>
+        <OrganizationReviewCard key={`${reportKey(item)}-${item.revision ?? item.updatedAt}`} item={item} post={post} refresh={refresh} />)}</div>
         : <div className="mini-empty">Aún no hay aportes de organizaciones para este mes.</div>}
     </section>
   </div>;

@@ -50,6 +50,13 @@
       "when": 1795206546940,
       "tag": "0006_publicacion_comentarios",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798670735973,
+      "tag": "0007_comentario_transversal",
+      "breakpoints": true
     }
   ]
 }

@@ -114,6 +114,27 @@ export const organizationReports = sqliteTable(
   ],
 );
 
+// One independent contribution per organization and month. It never reserves a ward.
+export const generalComments = sqliteTable(
+  "organization_general_comments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    monthStart: text("month_start").notNull(),
+    organization: text("organization").notNull(),
+    observation: text("observation").notNull(),
+    approvalStatus: text("approval_status", { enum: ["pending", "approved"] }).notNull().default("pending"),
+    approvedAt: text("approved_at"),
+    approvedByMemberId: integer("approved_by_member_id").references(() => members.id),
+    reporterMemberId: integer("reporter_member_id").notNull().references(() => members.id),
+    reporterName: text("reporter_name").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    revision: text("revision").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_general_org_month").on(table.organization, table.monthStart),
+  ],
+);
+
 export const sessions = sqliteTable(
   "sessions",
   {
@@ -156,7 +177,7 @@ export const councilNotes = sqliteTable(
   "council_notes",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    sourceType: text("source_type", { enum: ["message", "organization", "high_council"] }).notNull(),
+    sourceType: text("source_type", { enum: ["message", "organization", "general", "high_council"] }).notNull(),
     sourceId: integer("source_id").notNull(),
     sourceField: text("source_field").notNull(),
     scope: text("scope").notNull(),

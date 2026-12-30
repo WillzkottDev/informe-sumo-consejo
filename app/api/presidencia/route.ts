@@ -1,7 +1,7 @@
 import { activeScope } from "@/lib/stake-council";
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { councilNotes, organizationReports, presidencyMessages, reports, wards } from "@/db/schema";
+import { councilNotes, generalComments, organizationReports, presidencyMessages, reports, wards } from "@/db/schema";
 import { PortalError, requireAdmin, requirePortalMember } from "@/lib/portal-access";
 import { councilFields, messageTopics, TEXT_LIMIT, type CouncilField, type MessageTopic } from "@/lib/stake-council";
 
@@ -73,6 +73,11 @@ async function findSource(type: unknown, id: number, field: unknown) {
     const [row] = await db.select().from(presidencyMessages).where(eq(presidencyMessages.id, id)).limit(1);
     if (row) return { type, field, body: row.body, scope: row.scope, authorName: row.authorName,
       wardName: "", monthStart: row.monthStart, sourceLabel: `Mensaje directo · ${messageTopics[row.topic]}` } as const;
+  } else if (type === "general" && field === "observation") {
+    const [row] = await db.select().from(generalComments).where(eq(generalComments.id, id)).limit(1);
+    if (row) return { type, field, body: row.observation, scope: row.organization,
+      authorName: row.reporterName, wardName: "Todos los barrios", monthStart: row.monthStart,
+      sourceLabel: "Comentario transversal" } as const;
   } else if (type === "organization" && field === "observation") {
     const [row] = await db.select({ report: organizationReports, wardName: wards.name })
       .from(organizationReports).innerJoin(wards, eq(wards.id, organizationReports.wardId))

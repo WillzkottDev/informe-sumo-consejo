@@ -1,6 +1,7 @@
 import { activeScope, splitProfile, contributionKey, type OrganizationScope } from "@/lib/stake-council";
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
+import { readGeneralComments, writeGeneralComment } from "@/lib/general-comments";
 import { councilCommentPublications as publications, members, memberWards, organizationReports, reports, wards } from "@/db/schema";
 import {
   canAccessWard,
@@ -116,6 +117,11 @@ export async function GET(request: Request) {
           )))
           .orderBy(desc(organizationReports.monthStart), asc(wards.name));
 
+    const general = await readGeneralComments(
+      db, member, !isAdmin && !organizationCouncillor && member.reportScope !== "high_council"
+        ? member.reportScope : null, visibleWards.length > 0,
+    );
+
     const publishedCouncilComments = await db.select({
       reportId: publications.reportId, field: publications.field, text: publications.approvedText,
       wardId: reports.wardId, wardName: wards.name, monthStart: reports.weekStart,
@@ -172,7 +178,8 @@ export async function GET(request: Request) {
       reports: reportRows,
       publishedCouncilComments,
       occupiedSlots,
-      organizationReports: organizationRows,
+      organizationReports: [...general.rows, ...organizationRows],
+      occupiedGeneralMonths: general.occupied,
       members: memberRows.map((row) => ({ ...row, ...splitProfile(row.reportScope), connected: Boolean(row.connected) })),
       assignments: assignmentRows,
       currentAssignmentWardIds: assignedWardIds,
@@ -184,7 +191,7 @@ export async function GET(request: Request) {
       role: isAdmin ? "admin" : isCouncillor ? "high_council" : "organization",
       bytes,
       reports: reportRows.length,
-      organizationReports: organizationRows.length,
+      organizationReports: organizationRows.length + general.rows.length,
       publishedCouncilComments: publishedCouncilComments.length,
       occupiedSlots: occupiedSlots.length,
       elapsedMs: Date.now() - startedAt,
@@ -299,6 +306,10 @@ export async function POST(request: Request) {
       ]);
       if (!saved) throw new PortalError("Otro informante ya registró el informe de este barrio y mes.", 409);
       return Response.json({ report: saved });
+    }
+
+    if (action === "save_general_comment" || action === "review_general_comment" || action === "delete_general_comment") {
+      return await writeGeneralComment(db, member, payload);
     }
 
     if (action === "save_organization_report") {

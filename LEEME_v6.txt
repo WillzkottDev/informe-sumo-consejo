@@ -1,0 +1,49 @@
+ESTACA ÑUÑOA
+Comentario transversal · Actualización de la versión 5 a la 6
+
+CÓMO INFORMAR
+
+1. En Informe de organización, selecciona la organización y el mes.
+2. Antes de la lista de barrios, pulsa Agregar en Comentario transversal.
+   Es opcional. Si solo necesitas informar por barrio, sigue directamente
+   con las tarjetas de siempre.
+3. Escribe el texto una vez y espera «Guardado · Pendiente de aprobación».
+   Puedes desplegarlo dentro de cualquier tarjeta. Usa Observación del
+   barrio para anotar los detalles que corresponden solo a ese lugar.
+4. En Aprobaciones, Administración revisa una sola tarjeta identificada
+   como «Comentario transversal · Todos los barrios». Al aprobarla, el
+   texto se ve en cada barrio activo del mes, dentro de Consulta de
+   informes. El historial y el contador lo registran una sola vez.
+
+Hay un comentario transversal por organización y mes. Lo edita su autor.
+Si otro informante tiene uno pendiente, los demás pueden seguir completando
+las observaciones de los barrios disponibles. Solo el autor y Administración
+pueden leer el comentario pendiente. Cambiar su texto requiere otra aprobación.
+Eliminarlo pide confirmación y conserva las observaciones de cada barrio.
+
+El perfil «Informe Sumo» conserva su aporte independiente. El sumo asignado
+a un barrio consulta lo publicado solo en los barrios que tiene asignados.
+Agregar un comentario transversal no marca los informes de barrio como enviados.
+
+INSTALACIÓN SOBRE LA VERSIÓN 5
+
+Este ZIP contiene los cambios del proyecto y la carpeta dist completa.
+Conserva los demás archivos del proyecto y la conexión actual a D1.
+
+1. Descomprime el ZIP y copia las carpetas app, lib, db y drizzle sobre
+   las del mismo nombre en la raíz del proyecto. Combina su contenido.
+   Reemplaza los archivos coincidentes y conserva el resto.
+2. Si usas la versión compilada, reemplaza dist completa por la incluida.
+   Mantén juntos el cliente y el servidor de esta versión. Si compilas
+   desde el código fuente, ejecuta el proceso habitual de compilación.
+3. Publica por el mismo método que usaste para la versión 5.
+
+La primera vez que un informante guarda un comentario transversal, el
+servidor crea automáticamente la tabla y su índice si faltan. No hace falta
+ejecutar SQL manualmente en una instalación v5. Para instalaciones que
+aplican migraciones por adelantado, se incluye el mismo script en
+drizzle/0007_comentario_transversal.sql. Es seguro aplicarlo más de una vez.
+
+Para comprobar el resultado, guarda un texto breve en el mes de prueba,
+fíjate en que aparece una sola vez en Aprobaciones y comprueba su publicación
+al filtrar dos barrios distintos. Al cambiar de mes debe quedar separado.
